@@ -345,6 +345,7 @@ func (u *Upstream) setDefaults(defaults *ChainDefaults, upstreamMode UpstreamMod
 	if u.HeadMode == "" {
 		u.HeadMode = HeadModeSubscribe
 	}
+	u.HeadThrottle = resolveHeadThrottle(defaults, upstreamMode)
 	if u.RateLimitAutoTune != nil {
 		u.RateLimitAutoTune.setDefaults()
 	}
