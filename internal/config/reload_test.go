@@ -174,3 +174,58 @@ upstream-config:
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 }
+
+const headThrottleReloadFile = `
+server:
+  port: 9095
+
+rate-limit:
+  - budgets:
+      - name: standard-budget
+        config:
+          rules:
+            - method: eth_getBlockByNumber
+              requests: 100
+              period: 1s
+
+upstream-config:
+  mode: default
+  chain-defaults:
+    ethereum:
+      dispatch:
+        broadcast: true
+      head-throttle:
+        enabled: true
+        speed-factor: 25
+  upstreams:
+    - id: eth-9
+      chain: ethereum
+      connectors:
+        - type: json-rpc
+          url: https://eth-9.test
+`
+
+func TestRestartOnlyChangesIgnoresHeadThrottleChanges(t *testing.T) {
+	changed, err := config.RestartOnlyChanges(readReloadFixture(t, "startup.yaml"), []byte(headThrottleReloadFile))
+	require.NoError(t, err)
+	assert.Empty(t, changed)
+}
+
+func TestLoadReloadableBakesHeadThrottleIntoUpstreams(t *testing.T) {
+	startup := readReloadFixture(t, "startup.yaml")
+	unchanged, err := config.LoadReloadable(startup, startup)
+	require.NoError(t, err)
+	// the startup config runs in default mode and sets no head-throttle: off, default numbers
+	before := upstreamById(t, unchanged, "eth-1").HeadThrottle
+	require.NotNil(t, before)
+	assert.False(t, *before.Enabled)
+	assert.Equal(t, 10.0, before.SpeedFactor)
+
+	merged, err := config.LoadReloadable(startup, []byte(headThrottleReloadFile))
+	require.NoError(t, err)
+	after := upstreamById(t, merged, "eth-9").HeadThrottle
+	require.NotNil(t, after)
+	assert.True(t, *after.Enabled)
+	assert.Equal(t, 25.0, after.SpeedFactor)
+	assert.Equal(t, int64(2000), *after.Budget)
+}
