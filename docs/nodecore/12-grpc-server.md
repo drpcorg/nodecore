@@ -123,13 +123,22 @@ Details a client relies on:
 
 ### Throttling
 
-`min_interval_ms` in the request is the minimum time between two responses about the same upstream instance. `0` (the default) sends every change at once. With a positive value:
+`min_interval_ms` in the request is the minimum time between two responses that carry the state of the same upstream instance: its status, supported methods, lower bounds, finalization blocks, supported subscriptions or node labels. `0` (the default) sends every change at once. With a positive value:
 
-- an update about an upstream that was quiet for at least the interval goes out immediately, so the first response about an upstream is never delayed;
-- updates that follow within the interval are held and merged into one response, the latest value of each event winning;
-- the interval counts from when the previous response about that upstream was sent.
+- a state update about an upstream that was quiet for at least the interval goes out immediately, so the first response about an upstream is never delayed;
+- state updates that follow within the interval are held and merged into one response, the latest value of each event winning;
+- the interval counts from when the previous response with that upstream's state was sent.
 
 The throttle is per upstream: a busy upstream does not delay a quiet one.
+
+**The head is not throttled.** A new head goes out as soon as nodecore has it, whatever the interval:
+
+- while state is held, the head goes out alone and the state follows when its interval is over. A client can therefore receive a head before a status change that happened at the same moment;
+- a response that carries only a head does not count for the interval;
+- when nothing holds the state back, a head and state that are pending together share one response;
+- the resync follows the same rule: a head it carries is sent at once, the rest of it when the interval is over.
+
+With a positive `min_interval_ms` the rate of responses about an upstream is therefore bounded by its head rate, not by the interval.
 
 The interval does not carry over a removal. Once an upstream has been reported unavailable because it was removed, the stream keeps nothing about it, so an upstream that comes back or is replaced under the same id is a new instance and its full response goes out at once, however recently the unavailable status was sent.
 

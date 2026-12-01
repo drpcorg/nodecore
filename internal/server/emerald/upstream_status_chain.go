@@ -3,6 +3,7 @@ package emerald
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/buildinfo"
@@ -20,8 +21,8 @@ type upstreamStatusChain struct {
 	feed      upstreams.UpstreamStateFeed
 	responses chan<- *dshackle.SubscribeUpstreamStatusResponse
 
-	// minInterval is the least time between two responses about one upstream;
-	// 0 turns the throttle off.
+	// minInterval is the least time between two responses that carry the state
+	// of one upstream; 0 turns the throttle off. A head is not throttled.
 	minInterval time.Duration
 	// throttleTimer fires when the first held upstream is due.
 	throttleTimer *time.Timer
@@ -43,8 +44,9 @@ type upstreamRecord struct {
 	// an event at or below it is already in what that read returned.
 	covered uint64
 	pending *upstreamPending
-	// lastSent is when the last response about this upstream went out; zero
-	// for an upstream nothing was sent about, which is therefore due at once.
+	// lastSent is when the last response with the state of this upstream went
+	// out. A response with nothing but a head does not move it. It is zero for
+	// an upstream nothing was sent about, which is therefore due at once.
 	lastSent time.Time
 }
 
@@ -54,6 +56,22 @@ type upstreamPending struct {
 	full    *upstreams.UpstreamView
 	changes []upstreams.UpstreamStateWrapper
 	removed bool
+}
+
+// takeHead removes the head from the pending changes and returns it. A Full
+// and a removal give none: the head of a Full belongs to an instance the
+// client has not been told about yet.
+func (p *upstreamPending) takeHead() *upstreams.HeadWrapper {
+	if p.removed || p.full != nil {
+		return nil
+	}
+	for i, change := range p.changes {
+		if head, isHead := change.(*upstreams.HeadWrapper); isHead {
+			p.changes = slices.Delete(p.changes, i, i+1)
+			return head
+		}
+	}
+	return nil
 }
 
 func newUpstreamStatusChain(
@@ -220,36 +238,38 @@ func (c *upstreamStatusChain) flush(ctx context.Context) bool {
 	return true
 }
 
-// dueAt is when the next response about an upstream may go out: minInterval
-// after the last one. The interval counts from that send, not from when a held
-// update arrived, so two responses about one upstream are never closer than
-// it. Nothing bypasses this: an upstream never sent about has no last send and
-// is simply due at once.
+// dueAt is when the next response with the state of an upstream may go out:
+// minInterval after the last one. The interval counts from that send, not from
+// when a held update arrived, so two such responses about one upstream are
+// never closer than it. An upstream never sent about has no last send and is
+// simply due at once.
 func (c *upstreamStatusChain) dueAt(record *upstreamRecord) time.Time {
 	return record.lastSent.Add(c.minInterval)
 }
 
-// sendDue sends the pending update of every upstream that is due and leaves
-// the rest pending. It returns when the first of the held ones is due, the
-// zero time if it held none, and false when the stream is over.
+// sendDue sends the pending update of every upstream that is due. For an
+// upstream that is not, it sends the pending head alone and leaves the rest
+// pending: a head is never held. It returns when the first of the held ones is
+// due, the zero time if it held none, and false when the stream is over.
 func (c *upstreamStatusChain) sendDue(ctx context.Context, now time.Time) (time.Time, bool) {
 	var earliestHeld time.Time
 	for upstreamId, record := range c.records {
 		if record.pending == nil {
 			continue
 		}
+		var response *dshackle.SubscribeUpstreamStatusResponse
 		if due := c.dueAt(record); now.Before(due) {
-			if earliestHeld.IsZero() || due.Before(earliestHeld) {
+			response = c.takePendingHead(upstreamId, record)
+			if record.pending != nil && (earliestHeld.IsZero() || due.Before(earliestHeld)) {
 				earliestHeld = due
 			}
-			continue
+		} else {
+			response = c.takePending(upstreamId, record, now)
 		}
-		response := c.takePending(upstreamId, record)
-		// nothing to say moves nothing: the upstream stays due
+		// nothing to say moves nothing
 		if response == nil {
 			continue
 		}
-		record.lastSent = now
 		if !sendResponse(ctx, c.responses, response) {
 			return earliestHeld, false
 		}
@@ -268,8 +288,8 @@ func (c *upstreamStatusChain) armThrottle(earliestHeld time.Time) {
 }
 
 // takePending turns the pending update of one upstream into its response and
-// updates the record as if it was sent.
-func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRecord) *dshackle.SubscribeUpstreamStatusResponse {
+// updates the record as if it was sent at now.
+func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRecord, now time.Time) *dshackle.SubscribeUpstreamStatusResponse {
 	pending := record.pending
 	record.pending = nil
 
@@ -281,6 +301,7 @@ func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRec
 		record.announced = true
 		record.index = pending.full.State.UpstreamIndex
 		record.sentHead = pending.full.State.HeadData
+		record.lastSent = now
 		response := c.response(upstreamId, record.index, pending.full.Wrappers(upstreamId))
 		response.FullResponse = true
 		response.BuildInfo = &dshackle.BuildInfo{Version: buildinfo.ProductVersion()}
@@ -291,10 +312,27 @@ func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRec
 		for _, change := range pending.changes {
 			if head, isHead := change.(*upstreams.HeadWrapper); isHead {
 				record.sentHead = head.Head
+				continue
 			}
+			// only state starts the interval: a head alone leaves the upstream due
+			record.lastSent = now
 		}
 		return c.response(upstreamId, record.index, pending.changes)
 	}
+}
+
+// takePendingHead is takePending for an upstream that is held: it takes only
+// the head, nil if none is pending, and leaves the state where it is.
+func (c *upstreamStatusChain) takePendingHead(upstreamId string, record *upstreamRecord) *dshackle.SubscribeUpstreamStatusResponse {
+	head := record.pending.takeHead()
+	if head == nil {
+		return nil
+	}
+	if len(record.pending.changes) == 0 {
+		record.pending = nil
+	}
+	record.sentHead = head.Head
+	return c.response(upstreamId, record.index, []upstreams.UpstreamStateWrapper{head})
 }
 
 func (c *upstreamStatusChain) response(upstreamId, index string, wrappers []upstreams.UpstreamStateWrapper) *dshackle.SubscribeUpstreamStatusResponse {

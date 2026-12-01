@@ -262,6 +262,15 @@ func statusOf(resp *dshackle.SubscribeUpstreamStatusResponse) *dshackle.ChainSta
 	return nil
 }
 
+func methodsOf(resp *dshackle.SubscribeUpstreamStatusResponse) []string {
+	for _, event := range resp.GetChainDescription().GetChainEvent() {
+		if event.GetSupportedMethodsEvent() != nil {
+			return event.GetSupportedMethodsEvent().GetMethods()
+		}
+	}
+	return nil
+}
+
 var (
 	fullKinds     = []string{"status", "methods", "lowerBounds", "head", "blocks", "subscriptions", "nodes"}
 	metadataKinds = []string{"status", "methods", "lowerBounds", "blocks", "subscriptions", "nodes"}
@@ -284,6 +293,15 @@ func statusChange(upstreamId, index string, revision uint64, status protocol.Ava
 		UpstreamIndex: index,
 		Revision:      revision,
 		Changes:       []upstreams.UpstreamStateWrapper{upstreams.NewStatusWrapper(status)},
+	}
+}
+
+func methodsChange(upstreamId, index string, revision uint64, supported ...string) *upstreams.UpstreamStateEvent {
+	return &upstreams.UpstreamStateEvent{
+		UpstreamId:    upstreamId,
+		UpstreamIndex: index,
+		Revision:      revision,
+		Changes:       []upstreams.UpstreamStateWrapper{upstreams.NewMethodsWrapper(supported)},
 	}
 }
 

@@ -79,7 +79,7 @@ no number left to order a late event against, and a re-added id would restart at
 | 2 | A removed upstream is reported unavailable once, then forgotten | Same signal as an outage, no new kind. Its entry leaves the supervisor, so there is nothing to repeat. |
 | 3 | The first response for an upstream waits for its head | Same rule as `SubscribeChainStatus`. |
 | 4 | Resync every minute, fixed. It carries the six metadata events; the head is added only when it differs from the last head sent for that upstream | An unchanged head must never be sent again: a client stamps every head it receives with an arrival time and counts it as a head event. A head whose own event was skipped or lost still has to reach the client. |
-| 5 | `min_interval_ms` in the request throttles per upstream; 0 turns it off | A quiet upstream's update goes out at once; only bursts are merged. |
+| 5 | `min_interval_ms` in the request throttles the state events per upstream; 0 turns it off. The head is never throttled (changed 2026-12-01; the first version of this design held the head too) | A quiet upstream's update goes out at once; only bursts are merged. The head is the one event a client needs fresh: it compares upstreams by their heads, and per-upstream windows that are out of phase would show two upstreams on the same block as one lagging the other. |
 | 6 | The supervisor publishes changes; the stream owns throttle, resync and what was sent | Layering. |
 | 7 | One shared revision per chain supervisor, plain mutex | See Approaches. |
 | 8 | The selector is a new member of the `Selector` oneof with id and index, both required | The index only grows, so a replaced upstream keeps its id but gets a new index; the pair names one instance. |
@@ -97,7 +97,7 @@ service Blockchain {
 
 message SubscribeUpstreamStatusRequest {
     // 0 sends every change at once; a positive value is the minimum time between two
-    // responses about the same upstream.
+    // responses that carry the state of the same upstream. A head is never held back.
     uint32 min_interval_ms = 1;
 }
 
@@ -148,8 +148,9 @@ The events are the existing `ChainEvent`s built by the existing mappers from a o
 view (section 3). Labels go out as one node with quorum 1. Status is the upstream's own final
 status, including the lag verdict.
 
-A Delta may carry the head together with other events: changes merged inside one throttle
-window go out as one response. A client of this RPC must apply every event of a response.
+A Delta may carry several events: state changes merged inside one throttle window go out as
+one response, and a head that is pending at that moment goes with them. A client of this RPC
+must apply every event of a response.
 
 An upstream without a head is not announced. A chain whose gRPC id is 0 is skipped.
 
@@ -272,7 +273,7 @@ The goroutine waits on four inputs:
 | Event for an announced upstream, same index | Merged into the upstream's pending: changes by kind, the later one wins; a removal replaces everything pending |
 | Event for an upstream that is not announced, or whose index differs from the record's | The stream reads that one upstream (`GetUpstreamView`) and remembers the read's revision. If the view has a head, a Full built from the view becomes pending; if not, nothing is pending and the next event tries again. A removal of an unannounced upstream deletes the record. |
 | Resync tick | New snapshot. For an announced upstream with the same index the six metadata kinds are taken from the snapshot, and the head too if it differs from the last head sent; whatever was pending is replaced. An upstream that is not announced, or whose index differs, gets a pending Full if its view has a head. An announced upstream missing from the snapshot becomes a pending removal; an unannounced one is dropped. |
-| Throttle timer | Flushes the upstreams that are due |
+| Throttle timer | Flushes the upstreams whose held state is due |
 
 At start the snapshot is handled like a resync with nothing announced: every upstream with a
 head gets its Full.
@@ -281,14 +282,30 @@ The read for a first Full can be newer than the event that triggered it. Events 
 upstream still queued behind it are then at or below the read's revision and are ignored, so the
 client never sees an older head after the Full.
 
-**Throttle.** With `min_interval_ms = 0` every pending upstream is flushed at once. Otherwise,
-per upstream: if at least the interval has passed since its last send it is flushed now; if not
-it joins a waiting set and one timer per goroutine is armed for the earliest due time. When the
-timer fires, the due upstreams are flushed and the timer is armed again for the rest. The time
-of the last send is the time of the flush. Nothing bypasses the throttle; an upstream that was
-never sent is simply due immediately.
+**Throttle.** The throttle holds back the state of an upstream: status, methods, lower bounds,
+blocks, subscriptions, labels. The head is not throttled.
 
-**Flush of one upstream** produces at most one response:
+With `min_interval_ms = 0` every pending upstream is flushed at once. Otherwise, per upstream:
+if at least the interval has passed since its last send of state it is flushed now; if not, its
+state is held and one timer per goroutine is armed for the earliest due time. When the timer
+fires, the due upstreams are flushed and the timer is armed again for the rest. The time of the
+last send is the time of the flush. An upstream that was never sent is simply due immediately.
+
+The head goes out with the next flush whether the upstream is due or not:
+
+| Case | Result |
+|------|--------|
+| A head is pending and the upstream is due | One response with the head and whatever state is pending |
+| A head is pending and the upstream is not due | A Delta with the head alone, now; the state stays pending until it is due |
+| A response carried nothing but a head | The time of the last send does not move: only a response with state starts the interval |
+| One supervisor event changed the head and the status, inside the interval | The two part: the head now, the status when due. For up to one interval the client sees the head move on an upstream whose status change it has not received |
+| A head arrives while a Full or a removal is held | It is not sent on its own. The upstream is read again and the head is inside the held Full: the client has not been told about that instance yet |
+| The resync brings a head that differs from the last one sent, inside the interval | The head now, the six metadata events when due |
+
+With a positive interval the rate of responses about an upstream is therefore bounded by its
+head rate, not by the interval. The interval bounds the rate of responses that carry state.
+
+**Flush of one upstream** produces at most one response. For an upstream that is due:
 
 | Pending | Upstream | Sent |
 |---------|----------|------|
@@ -296,6 +313,9 @@ never sent is simply due immediately.
 | Changes | announced | Delta with the merged changes |
 | Removal | announced | Unavailable; the record is deleted |
 | Removal | not announced | nothing; the record is deleted |
+
+For an upstream that is not due the flush sends only a pending head, as a Delta, and leaves
+the rest pending; a pending Full or removal is left whole.
 
 **Last head sent.** The record's last head is written in one place, the flush, whenever the
 response it sends contains a head event (a Full, a Delta or a resync). It is read in one place,
@@ -372,7 +392,9 @@ the resync, removal) and the selector. The client is described in protocol terms
   events at or below that read's revision are ignored; an event with a different index leads to
   a Full; removal sent once; lost removal repaired by the
   resync; replacement under the same id; throttle (immediate first send, merge inside the
-  window, spacing between sends, interval 0); a chain supervisor added later is followed.
+  window, spacing between sends, interval 0; a head that is never held, a head ahead of held
+  state, a head and a status of one event parting, a head that does not start the interval, the
+  head of a resync, a head behind a held Full); a chain supervisor added later is followed.
 - Selector: mapping, empty fields rejected, matcher on id and index, behaviour under AND/OR/NOT,
   label-balancing skipped, no retry or hedge to another upstream, cache key unchanged,
   subscription key differs.

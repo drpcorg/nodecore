@@ -13,8 +13,8 @@ import (
 )
 
 // SubscribeUpstreamStatus reports every upstream of every chain on its own.
-// minInterval is the minimum time between two responses about the same
-// upstream; 0 sends every change at once.
+// minInterval is the minimum time between two responses that carry the state
+// of the same upstream; 0 sends every change at once. A head is not throttled.
 func SubscribeUpstreamStatus(
 	upstreamSupervisor upstreams.UpstreamSupervisor,
 	stream dshackle.Blockchain_SubscribeUpstreamStatusServer,
