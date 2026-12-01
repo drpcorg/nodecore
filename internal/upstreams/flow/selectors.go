@@ -146,7 +146,7 @@ func compileSelector(selector protocol.RequestSelector, predict LowerHeightPredi
 	case protocol.RequestUpstreamIdSelector:
 		return NewUpstreamIdMatcher(s.Ids), nil
 	case protocol.RequestUpstreamSelector:
-		return NewUpstreamInstanceMatcher(s.Id, s.Index), nil
+		return NewUpstreamKeyMatcher(s.UpstreamKey), nil
 	default:
 		return unsupported(fmt.Sprintf("unsupported selector %T", selector))
 	}

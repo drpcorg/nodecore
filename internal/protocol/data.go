@@ -328,13 +328,11 @@ type RequestUpstreamIdSelector struct {
 
 func (RequestUpstreamIdSelector) isRequestSelector() {}
 
-// RequestUpstreamSelector admits exactly one upstream instance: the upstream
-// whose config id is Id and whose index is Index. The index changes when an
-// upstream is replaced under the same id, so the pair never matches the
-// replacement.
+// RequestUpstreamSelector admits exactly one upstream: the one whose state
+// carries UpstreamKey. The key is opaque here; it is compared whole and never
+// parsed.
 type RequestUpstreamSelector struct {
-	Id    string
-	Index string
+	UpstreamKey string
 }
 
 func (RequestUpstreamSelector) isRequestSelector() {}
@@ -482,6 +480,10 @@ type UpstreamState struct {
 	UpstreamMethods methods.Methods
 	Caps            mapset.Set[Cap]
 	UpstreamIndex   string
+	// UpstreamKey names the upstream for a client of the emerald API. Unlike
+	// the index it depends on the config alone. It is set when the upstream is
+	// created and never changes.
+	UpstreamKey string
 
 	RateLimiterBudget   *ratelimiter.RateLimitBudget
 	AutoTuneRateLimiter *ratelimiter.UpstreamAutoTune

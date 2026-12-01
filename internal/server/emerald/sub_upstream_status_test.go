@@ -128,7 +128,13 @@ func (s *fakeUpstreamFeedSupervisor) GetUpstreamView(upstreamId string) (upstrea
 	return view, s.revision, known
 }
 
+// SetView stores the view of an upstream. A view without a key gets keyOf of
+// the id, so a new instance under the same id keeps its key unless the test
+// gives it another one with withKey.
 func (s *fakeUpstreamFeedSupervisor) SetView(upstreamId string, view upstreams.UpstreamView, revision uint64) {
+	if view.State.UpstreamKey == "" {
+		view = withKey(view, keyOf(upstreamId))
+	}
 	s.feedMu.Lock()
 	defer s.feedMu.Unlock()
 	s.views[upstreamId] = view
@@ -173,6 +179,17 @@ func upstreamView(index string, head protocol.Block, supported ...string) upstre
 	state := protocol.DefaultUpstreamState(newMethodsMockWithSupported(supported...), mapset.NewThreadUnsafeSet[protocol.Cap](), index, nil, nil)
 	state.HeadData = head
 	return upstreams.UpstreamView{State: &state, SubMethods: mapset.NewThreadUnsafeSet[string]()}
+}
+
+// keyOf is the upstream key the fake feed gives an upstream by default.
+func keyOf(upstreamId string) string {
+	return upstreamId + "-0123456789ab"
+}
+
+func withKey(view upstreams.UpstreamView, key string) upstreams.UpstreamView {
+	state := *view.State
+	state.UpstreamKey = key
+	return upstreams.UpstreamView{State: &state, SubMethods: view.SubMethods}
 }
 
 func withStatus(view upstreams.UpstreamView, status protocol.AvailabilityStatus) upstreams.UpstreamView {
@@ -323,8 +340,7 @@ func TestSubscribeUpstreamStatus_SendsFullForUpstreamWithHead(t *testing.T) {
 	full := stream.ResponseAt(0)
 	assert.True(t, full.GetFullResponse())
 	assert.NotNil(t, full.GetBuildInfo())
-	assert.Equal(t, "up1", full.GetUpstreamId())
-	assert.Equal(t, "00001", full.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), full.GetUpstreamKey())
 	assert.Equal(t, grpcId(chains.ARBITRUM), full.GetChainDescription().GetChain())
 	assert.Equal(t, fullKinds, eventKinds(full))
 	assert.Equal(t, uint64(123), headOf(full).GetHeight())
@@ -388,8 +404,7 @@ func TestSubscribeUpstreamStatus_SendsDeltaWithOnlyChangedEvents(t *testing.T) {
 	delta := stream.ResponseAt(1)
 	assert.False(t, delta.GetFullResponse())
 	assert.Nil(t, delta.GetBuildInfo())
-	assert.Equal(t, "up1", delta.GetUpstreamId())
-	assert.Equal(t, "00001", delta.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), delta.GetUpstreamKey())
 	assert.Equal(t, []string{"status"}, eventKinds(delta))
 	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(delta).GetAvailability())
 }
@@ -427,8 +442,7 @@ func TestSubscribeUpstreamStatus_RemovalSendsUnavailableOnce(t *testing.T) {
 		return stream.Count() >= 2 && eventKinds(stream.Last())[0] == "status" && len(eventKinds(stream.Last())) == 1
 	}, 2*time.Second, 5*time.Millisecond)
 	removal := stream.Last()
-	assert.Equal(t, "up1", removal.GetUpstreamId())
-	assert.Equal(t, "00001", removal.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), removal.GetUpstreamKey())
 	assert.False(t, removal.GetFullResponse())
 	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(removal).GetAvailability())
 
@@ -449,8 +463,7 @@ func TestSubscribeUpstreamStatus_ResyncOmitsUnchangedHead(t *testing.T) {
 		resync := stream.ResponseAt(index)
 		assert.False(t, resync.GetFullResponse())
 		assert.Nil(t, resync.GetBuildInfo())
-		assert.Equal(t, "up1", resync.GetUpstreamId())
-		assert.Equal(t, "00001", resync.GetUpstreamIndex())
+		assert.Equal(t, keyOf("up1"), resync.GetUpstreamKey())
 		assert.Equal(t, metadataKinds, eventKinds(resync))
 	}
 }
@@ -499,11 +512,13 @@ func TestSubscribeUpstreamStatus_ResyncRepairsLostRemoval(t *testing.T) {
 		return stream.Count() >= 2 && len(eventKinds(stream.Last())) == 1
 	}, 2*time.Second, 5*time.Millisecond)
 	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(stream.Last()).GetAvailability())
-	assert.Equal(t, "00001", stream.Last().GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), stream.Last().GetUpstreamKey())
 	assertNoMoreResponses(t, stream, stream.Count(), 4*testResyncInterval)
 }
 
 // The upstream was replaced under the same id and its removal event was lost.
+// Its chain and connectors did not change, so the new instance has the same
+// key: the client gets a Full under it and nothing else.
 func TestSubscribeUpstreamStatus_IndexChangeLeadsToFull(t *testing.T) {
 	feed := newFakeUpstreamFeedSupervisor(chains.ARBITRUM)
 	feed.SetView("up1", upstreamView("00001", protocol.NewBlockWithHeight(123), "eth_call"), 5)
@@ -518,9 +533,104 @@ func TestSubscribeUpstreamStatus_IndexChangeLeadsToFull(t *testing.T) {
 	waitForResponses(t, stream, 2)
 	full := stream.ResponseAt(1)
 	assert.True(t, full.GetFullResponse())
-	assert.Equal(t, "00007", full.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), full.GetUpstreamKey())
 	assert.Equal(t, fullKinds, eventKinds(full))
 	assert.Equal(t, uint64(200), headOf(full).GetHeight())
+	assertNoMoreResponses(t, stream, 2, 50*time.Millisecond)
+}
+
+// A client cannot relate two keys. When the replacement has another key, the
+// old key is retired with an Unavailable before the Full under the new one.
+func TestSubscribeUpstreamStatus_KeyChangeRetiresTheOldKey(t *testing.T) {
+	feed := newFakeUpstreamFeedSupervisor(chains.ARBITRUM)
+	feed.SetView("up1", upstreamView("00001", protocol.NewBlockWithHeight(123), "eth_call"), 5)
+	upstreamSupervisor, _ := upstreamStatusSupervisor(feed)
+	stream := newSubscribeUpstreamStatusStream()
+	startUpstreamStatus(t, upstreamSupervisor, stream, 0, longResync)
+	waitForResponses(t, stream, 1)
+
+	feed.SetView("up1", withKey(upstreamView("00007", protocol.NewBlockWithHeight(200), "eth_call"), "up1-ffffffffffff"), 7)
+	feed.Publish(statusChange("up1", "00007", 7, protocol.Available))
+
+	waitForResponses(t, stream, 3)
+	retired, full := stream.ResponseAt(1), stream.ResponseAt(2)
+	assert.Equal(t, keyOf("up1"), retired.GetUpstreamKey())
+	assert.False(t, retired.GetFullResponse())
+	assert.Equal(t, []string{"status"}, eventKinds(retired))
+	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(retired).GetAvailability())
+	assert.Equal(t, "up1-ffffffffffff", full.GetUpstreamKey())
+	assert.True(t, full.GetFullResponse())
+	assert.Equal(t, fullKinds, eventKinds(full))
+	assert.Equal(t, uint64(200), headOf(full).GetHeight())
+
+	// from here on the upstream is reported under the new key
+	feed.Publish(headChange("up1", "00007", 8, protocol.NewBlockWithHeight(201)))
+	waitForResponses(t, stream, 4)
+	assert.Equal(t, "up1-ffffffffffff", stream.ResponseAt(3).GetUpstreamKey())
+	assert.Equal(t, []string{"head"}, eventKinds(stream.ResponseAt(3)))
+}
+
+// The same replacement, but every event about it was lost: the resync finds
+// another instance with another key and retires the old key the same way.
+func TestSubscribeUpstreamStatus_ResyncRetiresAKeyThatChanged(t *testing.T) {
+	feed := newFakeUpstreamFeedSupervisor(chains.ARBITRUM)
+	feed.SetView("up1", upstreamView("00001", protocol.NewBlockWithHeight(123), "eth_call"), 5)
+	upstreamSupervisor, _ := upstreamStatusSupervisor(feed)
+	stream := newSubscribeUpstreamStatusStream()
+	startUpstreamStatus(t, upstreamSupervisor, stream, 0, testResyncInterval)
+	waitForResponses(t, stream, 1)
+
+	feed.SetView("up1", withKey(upstreamView("00007", protocol.NewBlockWithHeight(200), "eth_call"), "up1-ffffffffffff"), 7)
+
+	var retiredAt int
+	require.Eventually(t, func() bool {
+		for index := 1; index < stream.Count(); index++ {
+			if len(eventKinds(stream.ResponseAt(index))) == 1 {
+				retiredAt = index
+				return stream.Count() > index+1
+			}
+		}
+		return false
+	}, 2*time.Second, 5*time.Millisecond)
+	retired, full := stream.ResponseAt(retiredAt), stream.ResponseAt(retiredAt+1)
+	assert.Equal(t, keyOf("up1"), retired.GetUpstreamKey())
+	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(retired).GetAvailability())
+	assert.Equal(t, "up1-ffffffffffff", full.GetUpstreamKey())
+	assert.True(t, full.GetFullResponse())
+
+	// the old key is not mentioned again
+	waitForResponses(t, stream, retiredAt+4)
+	for index := retiredAt + 1; index < stream.Count(); index++ {
+		assert.Equal(t, "up1-ffffffffffff", stream.ResponseAt(index).GetUpstreamKey())
+	}
+}
+
+// The replacement has another key and no head yet: the old key is retired at
+// once, and the Full under the new key follows with the head.
+func TestSubscribeUpstreamStatus_KeyChangeWithoutHeadRetiresFirst(t *testing.T) {
+	feed := newFakeUpstreamFeedSupervisor(chains.ARBITRUM)
+	feed.SetView("up1", upstreamView("00001", protocol.NewBlockWithHeight(123), "eth_call"), 5)
+	upstreamSupervisor, _ := upstreamStatusSupervisor(feed)
+	stream := newSubscribeUpstreamStatusStream()
+	startUpstreamStatus(t, upstreamSupervisor, stream, 0, longResync)
+	waitForResponses(t, stream, 1)
+
+	feed.SetView("up1", withKey(upstreamView("00007", protocol.Block{}, "eth_call"), "up1-ffffffffffff"), 7)
+	feed.Publish(statusChange("up1", "00007", 7, protocol.Available))
+
+	waitForResponses(t, stream, 2)
+	assert.Equal(t, keyOf("up1"), stream.ResponseAt(1).GetUpstreamKey())
+	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(stream.ResponseAt(1)).GetAvailability())
+	assertNoMoreResponses(t, stream, 2, 50*time.Millisecond)
+
+	head := protocol.NewBlockWithHeight(200)
+	feed.SetView("up1", withKey(upstreamView("00007", head, "eth_call"), "up1-ffffffffffff"), 8)
+	feed.Publish(headChange("up1", "00007", 8, head))
+
+	waitForResponses(t, stream, 3)
+	assert.True(t, stream.ResponseAt(2).GetFullResponse())
+	assert.Equal(t, "up1-ffffffffffff", stream.ResponseAt(2).GetUpstreamKey())
+	assertNoMoreResponses(t, stream, 3, 50*time.Millisecond)
 }
 
 func TestSubscribeUpstreamStatus_FollowsAddedChainSupervisor(t *testing.T) {
@@ -566,7 +676,7 @@ func TestSubscribeUpstreamStatus_SkipsChainWithoutGrpcId(t *testing.T) {
 	startUpstreamStatus(t, upstreamSupervisor, stream, 0, longResync)
 
 	waitForResponses(t, stream, 1)
-	assert.Equal(t, "up1", stream.ResponseAt(0).GetUpstreamId())
+	assert.Equal(t, keyOf("up1"), stream.ResponseAt(0).GetUpstreamKey())
 	assertNoMoreResponses(t, stream, 1, 100*time.Millisecond)
 }
 

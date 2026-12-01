@@ -182,18 +182,16 @@ func TestCreateStrategyUpstreamIdSkipsLabelBalancing(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// newLabelBalancedExec publishes every upstream with this index
-const labelBalancedIndex = "index"
-
-func upstreamSelector(id, index string) protocol.RequestUpstreamSelector {
-	return protocol.RequestUpstreamSelector{Id: id, Index: index}
+// upstreamSelector names an upstream by the key test_utils.PublishEvent gives it
+func upstreamSelector(id string) protocol.RequestUpstreamSelector {
+	return protocol.RequestUpstreamSelector{UpstreamKey: test_utils.UpstreamKey(id)}
 }
 
 // plain-up is outside the label order and the default group is off: only a
 // request that skips label-balancing reaches it
 func TestCreateStrategyUpstreamSelectorSkipsLabelBalancing(t *testing.T) {
 	exec := newLabelBalancedExec(t, "")
-	request := routedRequest(false, upstreamSelector("plain-up", labelBalancedIndex))
+	request := routedRequest(false, upstreamSelector("plain-up"))
 
 	strategy := exec.createStrategy(context.Background(), request)
 
@@ -208,7 +206,7 @@ func TestCreateStrategyUpstreamSelectorSkipsLabelBalancing(t *testing.T) {
 func TestCreateStrategyUpstreamSelectorUnderAndSkipsLabelBalancing(t *testing.T) {
 	exec := newLabelBalancedExec(t, "")
 	request := routedRequest(false, protocol.RequestAndSelector{Children: []protocol.RequestSelector{
-		protocol.RequestAndSelector{Children: []protocol.RequestSelector{upstreamSelector("plain-up", labelBalancedIndex)}},
+		protocol.RequestAndSelector{Children: []protocol.RequestSelector{upstreamSelector("plain-up")}},
 	}})
 
 	strategy := exec.createStrategy(context.Background(), request)
@@ -226,17 +224,18 @@ func TestCreateStrategyUpstreamSelectorUnderAndSkipsLabelBalancing(t *testing.T)
 func TestCreateStrategyUpstreamSelectorUnderOrKeepsLabelBalancing(t *testing.T) {
 	exec := newLabelBalancedExec(t, "")
 	request := routedRequest(false, protocol.RequestOrSelector{Children: []protocol.RequestSelector{
-		upstreamSelector("plain-up", labelBalancedIndex),
-		upstreamSelector("full-up", labelBalancedIndex),
+		upstreamSelector("plain-up"),
+		upstreamSelector("full-up"),
 	}})
 
 	assert.IsType(t, &LabelGroupStrategy{}, exec.createStrategy(context.Background(), request))
 }
 
-// the index of a replaced upstream no longer matches: nothing else is tried
-func TestCreateStrategyUpstreamSelectorWrongIndexHasNoUpstream(t *testing.T) {
+// a key no upstream has - the upstream points somewhere else now - matches
+// nothing, and nothing else is tried
+func TestCreateStrategyUpstreamSelectorUnknownKeyHasNoUpstream(t *testing.T) {
 	exec := newLabelBalancedExec(t, "")
-	request := routedRequest(false, upstreamSelector("plain-up", "00042"))
+	request := routedRequest(false, protocol.RequestUpstreamSelector{UpstreamKey: "plain-up-000000000000"})
 
 	_, err := exec.createStrategy(context.Background(), request).SelectUpstream(request)
 

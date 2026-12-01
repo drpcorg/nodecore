@@ -175,13 +175,13 @@ func (u UpstreamIdResponse) Cause() string {
 	return "Upstream id is not among the requested ones"
 }
 
-// UpstreamInstanceResponse does not name the requested instance, for the same
+// UpstreamKeyResponse does not name the requested upstream, for the same
 // reason as UpstreamIdResponse.
-type UpstreamInstanceResponse struct{}
+type UpstreamKeyResponse struct{}
 
-func (u UpstreamInstanceResponse) Type() MatchResponseType { return SelectorType }
-func (u UpstreamInstanceResponse) Cause() string {
-	return "Upstream is not the requested instance"
+func (u UpstreamKeyResponse) Type() MatchResponseType { return SelectorType }
+func (u UpstreamKeyResponse) Cause() string {
+	return "Upstream is not the requested one"
 }
 
 func flattenResponses(responses []MatchResponse) []MatchResponse {

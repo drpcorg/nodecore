@@ -74,9 +74,9 @@ func (s RequestUpstreamIdSelector) Key() string {
 	return fmt.Sprintf("upstream(%s)", strings.Join(ids, "|"))
 }
 
-// Key quotes both fields: an id is free text and may contain the separator.
+// Key quotes the upstream key: it contains the upstream's id, which is free text.
 func (s RequestUpstreamSelector) Key() string {
-	return fmt.Sprintf("upstream_instance(%q,%q)", s.Id, s.Index)
+	return fmt.Sprintf("upstream_key(%q)", s.UpstreamKey)
 }
 
 func selectorGroupKey(children []RequestSelector) string {

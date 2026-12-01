@@ -155,22 +155,21 @@ func TestMapDshackleVersionSelectorsFailClosedForMalformedVersion(t *testing.T) 
 	assert.Contains(t, unsupported.Reason, "max version selector value geth is not a valid semver")
 }
 
-func upstreamSelectorOf(id, index string) *dshackle.Selector {
+func upstreamSelectorOf(key string) *dshackle.Selector {
 	return &dshackle.Selector{SelectorType: &dshackle.Selector_UpstreamSelector{
-		UpstreamSelector: &dshackle.UpstreamSelector{UpstreamId: id, UpstreamIndex: index},
+		UpstreamSelector: &dshackle.UpstreamSelector{UpstreamKey: key},
 	}}
 }
 
-// ids and indices are opaque: they are taken as sent, untrimmed
+// the key is opaque: it is taken as sent, untrimmed and unparsed
 func TestMapDshackleSelectorMapsUpstreamSelector(t *testing.T) {
-	assert.Equal(t, protocol.RequestUpstreamSelector{Id: "up1", Index: "00003"}, mapDshackleSelector(upstreamSelectorOf("up1", "00003")))
-	assert.Equal(t, protocol.RequestUpstreamSelector{Id: " up1 ", Index: " 3"}, mapDshackleSelector(upstreamSelectorOf(" up1 ", " 3")))
+	assert.Equal(t, protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de82"}, mapDshackleSelector(upstreamSelectorOf("up1-4b945076de82")))
+	assert.Equal(t, protocol.RequestUpstreamSelector{UpstreamKey: " up1 "}, mapDshackleSelector(upstreamSelectorOf(" up1 ")))
 }
 
-func TestMapDshackleSelectorRejectsIncompleteUpstreamSelector(t *testing.T) {
-	rejected := protocol.RequestUnsupportedSelector{Reason: "upstream selector needs both upstream_id and upstream_index"}
+func TestMapDshackleSelectorRejectsUpstreamSelectorWithoutKey(t *testing.T) {
+	rejected := protocol.RequestUnsupportedSelector{Reason: "upstream selector needs an upstream_key"}
 
-	assert.Equal(t, rejected, mapDshackleSelector(upstreamSelectorOf("", "00003")))
-	assert.Equal(t, rejected, mapDshackleSelector(upstreamSelectorOf("up1", "")))
+	assert.Equal(t, rejected, mapDshackleSelector(upstreamSelectorOf("")))
 	assert.Equal(t, rejected, mapDshackleSelector(&dshackle.Selector{SelectorType: &dshackle.Selector_UpstreamSelector{}}))
 }

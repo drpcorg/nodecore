@@ -120,8 +120,8 @@ func TestUpstreamStatusThrottle_IsPerUpstream(t *testing.T) {
 	// still arrives first, because up1 is held and up2 is not
 	waitForResponses(t, stream, 5)
 	quiet, held := stream.ResponseAt(3), stream.ResponseAt(4)
-	assert.Equal(t, "up2", quiet.GetUpstreamId())
-	assert.Equal(t, "up1", held.GetUpstreamId())
+	assert.Equal(t, keyOf("up2"), quiet.GetUpstreamKey())
+	assert.Equal(t, keyOf("up1"), held.GetUpstreamKey())
 	assert.Equal(t, []string{"methods"}, eventKinds(held))
 	assert.GreaterOrEqual(t, stream.ArrivalAt(4).Sub(stream.ArrivalAt(2)), atLeast(throttleInterval))
 }
@@ -137,10 +137,32 @@ func TestUpstreamStatusThrottle_RemovalThenNewInstanceWithHeadSendsOnlyFull(t *t
 	waitForResponses(t, stream, 2)
 	replacement := stream.ResponseAt(1)
 	assert.True(t, replacement.GetFullResponse())
-	assert.Equal(t, "00007", replacement.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), replacement.GetUpstreamKey())
 	assert.Equal(t, fullKinds, eventKinds(replacement))
+	assert.Equal(t, uint64(10), headOf(replacement).GetHeight())
 	assert.GreaterOrEqual(t, stream.ArrivalAt(1).Sub(stream.ArrivalAt(0)), atLeast(throttleInterval))
 	assertNoMoreResponses(t, stream, 2, throttleInterval*3/2)
+}
+
+// The new instance has another key: when the interval is over the old key is
+// retired and the new one announced, in that order and together.
+func TestUpstreamStatusThrottle_KeyChangeInsideWindowRetiresThenAnnounces(t *testing.T) {
+	feed, stream := throttledStream(t, throttleInterval, longResync)
+
+	feed.DeleteView("up1", 6)
+	feed.Publish(&upstreams.UpstreamStateEvent{UpstreamId: "up1", UpstreamIndex: "00001", Revision: 6, Removed: true})
+	feed.SetView("up1", withKey(upstreamView("00007", protocol.NewBlockWithHeight(10), "eth_call"), "up1-ffffffffffff"), 7)
+	feed.Publish(statusChange("up1", "00007", 7, protocol.Available))
+
+	waitForResponses(t, stream, 3)
+	retired, full := stream.ResponseAt(1), stream.ResponseAt(2)
+	assert.Equal(t, keyOf("up1"), retired.GetUpstreamKey())
+	assert.Equal(t, []string{"status"}, eventKinds(retired))
+	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(retired).GetAvailability())
+	assert.Equal(t, "up1-ffffffffffff", full.GetUpstreamKey())
+	assert.True(t, full.GetFullResponse())
+	assert.GreaterOrEqual(t, stream.ArrivalAt(1).Sub(stream.ArrivalAt(0)), atLeast(throttleInterval))
+	assertNoMoreResponses(t, stream, 3, throttleInterval*3/2)
 }
 
 func TestUpstreamStatusThrottle_RemovalStaysWhenNewInstanceHasNoHead(t *testing.T) {
@@ -155,7 +177,7 @@ func TestUpstreamStatusThrottle_RemovalStaysWhenNewInstanceHasNoHead(t *testing.
 	removal := stream.ResponseAt(1)
 	assert.Equal(t, []string{"status"}, eventKinds(removal))
 	assert.Equal(t, dshackle.AvailabilityEnum_AVAIL_UNAVAILABLE, statusOf(removal).GetAvailability())
-	assert.Equal(t, "00001", removal.GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), removal.GetUpstreamKey())
 
 	head := protocol.NewBlockWithHeight(10)
 	feed.SetView("up1", upstreamView("00007", head, "eth_call"), 8)
@@ -163,7 +185,8 @@ func TestUpstreamStatusThrottle_RemovalStaysWhenNewInstanceHasNoHead(t *testing.
 
 	waitForResponses(t, stream, 3)
 	assert.True(t, stream.ResponseAt(2).GetFullResponse())
-	assert.Equal(t, "00007", stream.ResponseAt(2).GetUpstreamIndex())
+	assert.Equal(t, keyOf("up1"), stream.ResponseAt(2).GetUpstreamKey())
+	assert.Equal(t, uint64(10), headOf(stream.ResponseAt(2)).GetHeight())
 }
 
 // Resyncs that arrive while an update is held replace what is held, but never
@@ -257,7 +280,7 @@ func TestUpstreamStatusThrottle_HeadIsNotHeld(t *testing.T) {
 		response := stream.ResponseAt(index)
 		assert.Equal(t, []string{"head"}, eventKinds(response))
 		assert.False(t, response.GetFullResponse())
-		assert.Equal(t, "00001", response.GetUpstreamIndex())
+		assert.Equal(t, keyOf("up1"), response.GetUpstreamKey())
 		assert.Equal(t, height, headOf(response).GetHeight())
 	}
 }
@@ -342,9 +365,9 @@ func TestUpstreamStatusThrottle_HeadDoesNotStartTheInterval(t *testing.T) {
 	// would be held and up2's, published after it, would arrive first
 	waitForResponses(t, stream, 5)
 	assert.Equal(t, []string{"head"}, eventKinds(stream.ResponseAt(2)))
-	assert.Equal(t, "up1", stream.ResponseAt(3).GetUpstreamId())
+	assert.Equal(t, keyOf("up1"), stream.ResponseAt(3).GetUpstreamKey())
 	assert.Equal(t, []string{"status"}, eventKinds(stream.ResponseAt(3)))
-	assert.Equal(t, "up2", stream.ResponseAt(4).GetUpstreamId())
+	assert.Equal(t, keyOf("up2"), stream.ResponseAt(4).GetUpstreamKey())
 }
 
 // A resync inside the interval brings a head the stream has not sent: the head

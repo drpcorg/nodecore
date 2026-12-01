@@ -33,11 +33,18 @@ type upstreamStatusChain struct {
 	snapshotRevision uint64
 }
 
-// upstreamRecord is what the stream knows about one upstream.
+// upstreamRecord is what the stream knows about one upstream. Records are kept
+// by upstream id.
 type upstreamRecord struct {
-	// announced: the client has been sent a Full for the instance with index.
+	// announced: the client has been sent a Full for the instance with index,
+	// under key.
 	announced bool
-	index     string
+	// index tells one instance from the next under the same id. It never
+	// leaves nodecore.
+	index string
+	// key is the name the client knows the upstream by. Every response about
+	// the upstream carries it.
+	key string
 	// sentHead is the last head sent, so a resync can leave an unchanged head out.
 	sentHead protocol.Block
 	// covered is the revision of the last read that covered this upstream;
@@ -247,9 +254,10 @@ func (c *upstreamStatusChain) dueAt(record *upstreamRecord) time.Time {
 	return record.lastSent.Add(c.minInterval)
 }
 
-// sendDue sends the pending update of every upstream that is due. For an
-// upstream that is not, it sends the pending head alone and leaves the rest
-// pending: a head is never held. It returns when the first of the held ones is
+// sendDue sends the pending update of every upstream that is due; a Full under
+// another key than the client knows is preceded by the Unavailable that
+// retires the old key. For an upstream that is not due, it sends the pending
+// head alone and leaves the rest pending: a head is never held. It returns when the first of the held ones is
 // due, the zero time if it held none, and false when the stream is over.
 func (c *upstreamStatusChain) sendDue(ctx context.Context, now time.Time) (time.Time, bool) {
 	var earliestHeld time.Time
@@ -259,11 +267,14 @@ func (c *upstreamStatusChain) sendDue(ctx context.Context, now time.Time) (time.
 		}
 		var response *dshackle.SubscribeUpstreamStatusResponse
 		if due := c.dueAt(record); now.Before(due) {
-			response = c.takePendingHead(upstreamId, record)
+			response = c.takePendingHead(record)
 			if record.pending != nil && (earliestHeld.IsZero() || due.Before(earliestHeld)) {
 				earliestHeld = due
 			}
 		} else {
+			if retired := c.takeRetiredKey(record); retired != nil && !sendResponse(ctx, c.responses, retired) {
+				return earliestHeld, false
+			}
 			response = c.takePending(upstreamId, record, now)
 		}
 		// nothing to say moves nothing
@@ -296,13 +307,14 @@ func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRec
 	switch {
 	case pending.removed:
 		delete(c.records, upstreamId)
-		return c.response(upstreamId, record.index, []upstreams.UpstreamStateWrapper{upstreams.NewStatusWrapper(protocol.Unavailable)})
+		return c.response(record.key, []upstreams.UpstreamStateWrapper{upstreams.NewStatusWrapper(protocol.Unavailable)})
 	case pending.full != nil:
 		record.announced = true
 		record.index = pending.full.State.UpstreamIndex
+		record.key = pending.full.State.UpstreamKey
 		record.sentHead = pending.full.State.HeadData
 		record.lastSent = now
-		response := c.response(upstreamId, record.index, pending.full.Wrappers(upstreamId))
+		response := c.response(record.key, pending.full.Wrappers(upstreamId))
 		response.FullResponse = true
 		response.BuildInfo = &dshackle.BuildInfo{Version: buildinfo.ProductVersion()}
 		return response
@@ -317,13 +329,27 @@ func (c *upstreamStatusChain) takePending(upstreamId string, record *upstreamRec
 			// only state starts the interval: a head alone leaves the upstream due
 			record.lastSent = now
 		}
-		return c.response(upstreamId, record.index, pending.changes)
+		return c.response(record.key, pending.changes)
 	}
+}
+
+// takeRetiredKey returns the Unavailable that retires the key the client knows
+// the upstream by, when the pending Full is under another key: the upstream
+// was replaced and its chain or connectors changed. A client cannot relate
+// two keys, so without this the old one would stay in its view for good. It
+// returns nil in every other case.
+func (c *upstreamStatusChain) takeRetiredKey(record *upstreamRecord) *dshackle.SubscribeUpstreamStatusResponse {
+	full := record.pending.full
+	if !record.announced || full == nil || full.State.UpstreamKey == record.key {
+		return nil
+	}
+	record.announced = false
+	return c.response(record.key, []upstreams.UpstreamStateWrapper{upstreams.NewStatusWrapper(protocol.Unavailable)})
 }
 
 // takePendingHead is takePending for an upstream that is held: it takes only
 // the head, nil if none is pending, and leaves the state where it is.
-func (c *upstreamStatusChain) takePendingHead(upstreamId string, record *upstreamRecord) *dshackle.SubscribeUpstreamStatusResponse {
+func (c *upstreamStatusChain) takePendingHead(record *upstreamRecord) *dshackle.SubscribeUpstreamStatusResponse {
 	head := record.pending.takeHead()
 	if head == nil {
 		return nil
@@ -332,14 +358,13 @@ func (c *upstreamStatusChain) takePendingHead(upstreamId string, record *upstrea
 		record.pending = nil
 	}
 	record.sentHead = head.Head
-	return c.response(upstreamId, record.index, []upstreams.UpstreamStateWrapper{head})
+	return c.response(record.key, []upstreams.UpstreamStateWrapper{head})
 }
 
-func (c *upstreamStatusChain) response(upstreamId, index string, wrappers []upstreams.UpstreamStateWrapper) *dshackle.SubscribeUpstreamStatusResponse {
+func (c *upstreamStatusChain) response(upstreamKey string, wrappers []upstreams.UpstreamStateWrapper) *dshackle.SubscribeUpstreamStatusResponse {
 	return &dshackle.SubscribeUpstreamStatusResponse{
 		ChainDescription: wrappersToChainDescription(c.grpcId, wrappers),
-		UpstreamId:       upstreamId,
-		UpstreamIndex:    index,
+		UpstreamKey:      upstreamKey,
 	}
 }
 

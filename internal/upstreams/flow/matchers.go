@@ -247,22 +247,22 @@ func (u *UpstreamIdMatcher) Match(upstreamId string, _ *protocol.UpstreamState) 
 	return UpstreamIdResponse{}
 }
 
-// UpstreamInstanceMatcher admits the one upstream whose config id and index
-// both match - the instance a client named with an upstream selector.
-type UpstreamInstanceMatcher struct {
-	id    string
-	index string
+// UpstreamKeyMatcher admits the one upstream whose state carries the key - the
+// upstream a client named with an upstream selector. An empty key admits
+// nothing, so a state that has no key is never matched by accident.
+type UpstreamKeyMatcher struct {
+	key string
 }
 
-func NewUpstreamInstanceMatcher(id, index string) *UpstreamInstanceMatcher {
-	return &UpstreamInstanceMatcher{id: id, index: index}
+func NewUpstreamKeyMatcher(key string) *UpstreamKeyMatcher {
+	return &UpstreamKeyMatcher{key: key}
 }
 
-func (u *UpstreamInstanceMatcher) Match(upstreamId string, state *protocol.UpstreamState) MatchResponse {
-	if upstreamId == u.id && state != nil && state.UpstreamIndex == u.index {
+func (u *UpstreamKeyMatcher) Match(_ string, state *protocol.UpstreamState) MatchResponse {
+	if u.key != "" && state != nil && state.UpstreamKey == u.key {
 		return SuccessResponse{}
 	}
-	return UpstreamInstanceResponse{}
+	return UpstreamKeyResponse{}
 }
 
 type HeightMatcher struct{ height int64 }

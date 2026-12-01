@@ -273,17 +273,30 @@ func TestUpstreamIdMatcher(t *testing.T) {
 	assert.Equal(t, "Upstream id is not among the requested ones", miss.Cause())
 }
 
-func TestUpstreamInstanceMatcher(t *testing.T) {
-	matcher := NewUpstreamInstanceMatcher("up1", "00003")
-	state := func(index string) *protocol.UpstreamState { return &protocol.UpstreamState{UpstreamIndex: index} }
+func TestUpstreamKeyMatcher(t *testing.T) {
+	matcher := NewUpstreamKeyMatcher("up1-4b945076de82")
+	state := func(key, index string) *protocol.UpstreamState {
+		return &protocol.UpstreamState{UpstreamKey: key, UpstreamIndex: index}
+	}
 
-	assert.Equal(t, SuccessType, matcher.Match("up1", state("00003")).Type())
+	assert.Equal(t, SuccessType, matcher.Match("up1", state("up1-4b945076de82", "00003")).Type())
+	// a replaced instance with the same key is the same upstream for a client
+	assert.Equal(t, SuccessType, matcher.Match("up1", state("up1-4b945076de82", "00007")).Type())
 	for name, response := range map[string]MatchResponse{
-		"other id":    matcher.Match("up2", state("00003")),
-		"other index": matcher.Match("up1", state("00007")),
-		"nil state":   matcher.Match("up1", nil),
+		"other hash":       matcher.Match("up1", state("up1-000000000000", "00003")),
+		"other upstream":   matcher.Match("up2", state("up2-4b945076de82", "00003")),
+		"the id alone":     matcher.Match("up1", state("up1", "00003")),
+		"state has no key": matcher.Match("up1", state("", "00003")),
+		"nil state":        matcher.Match("up1", nil),
 	} {
 		assert.Equal(t, SelectorType, response.Type(), name)
-		assert.Equal(t, "Upstream is not the requested instance", response.Cause(), name)
+		assert.Equal(t, "Upstream is not the requested one", response.Cause(), name)
 	}
+}
+
+// a state without a key must not be admitted by a selector without one
+func TestUpstreamKeyMatcherWithAnEmptyKeyAdmitsNothing(t *testing.T) {
+	matcher := NewUpstreamKeyMatcher("")
+
+	assert.Equal(t, SelectorType, matcher.Match("up1", &protocol.UpstreamState{}).Type())
 }

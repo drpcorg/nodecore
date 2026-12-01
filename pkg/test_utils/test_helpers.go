@@ -383,6 +383,11 @@ func CreateChainSupervisor() upstreams.ChainSupervisor {
 	return chainSupervisor
 }
 
+// UpstreamKey is the upstream key the events of these helpers give an upstream.
+func UpstreamKey(upId string) string {
+	return upId + "-0123456789ab"
+}
+
 func PublishEvent(chainSupervisor upstreams.ChainSupervisor, upId string, status protocol.AvailabilityStatus, caps mapset.Set[protocol.Cap]) {
 	methodsMock := mocks.NewMethodsMock()
 	methodsMock.On("GetSupportedMethods").Return(mapset.NewThreadUnsafeSet[string]("eth_getBalance"))
@@ -413,6 +418,7 @@ func createEvent(
 	)
 	state.Status = status
 	state.HeadData = protocol.Block{Height: height}
+	state.UpstreamKey = UpstreamKey(id)
 
 	return protocol.UpstreamEvent{
 		Id: id,

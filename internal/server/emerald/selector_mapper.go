@@ -69,13 +69,13 @@ func mapDshackleSelector(selector *dshackle.Selector) protocol.RequestSelector {
 		}
 		return protocol.RequestVersionSelector{Max: version}
 	case *dshackle.Selector_UpstreamSelector:
-		// both fields are opaque and taken as sent: an instance is named by
-		// the exact pair the status stream reported
-		id, index := s.UpstreamSelector.GetUpstreamId(), s.UpstreamSelector.GetUpstreamIndex()
-		if id == "" || index == "" {
-			return protocol.RequestUnsupportedSelector{Reason: "upstream selector needs both upstream_id and upstream_index"}
+		// the key is opaque and taken as sent: an upstream is named by the
+		// exact value the status stream reported
+		key := s.UpstreamSelector.GetUpstreamKey()
+		if key == "" {
+			return protocol.RequestUnsupportedSelector{Reason: "upstream selector needs an upstream_key"}
 		}
-		return protocol.RequestUpstreamSelector{Id: id, Index: index}
+		return protocol.RequestUpstreamSelector{UpstreamKey: key}
 	default:
 		return protocol.RequestUnsupportedSelector{Reason: "unsupported selector"}
 	}

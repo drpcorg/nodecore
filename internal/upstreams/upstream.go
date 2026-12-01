@@ -83,6 +83,7 @@ func NewGenericUpstream(
 		creationData.rt,
 		creationData.autoTune,
 	)
+	initialState.UpstreamKey = upstreamKey(conf, configuredChain.Chain)
 	// Config-defined labels are seeds: they are published before any detector runs and
 	// survive when label detection is disabled, but a detector that owns the same key
 	// overwrites them on its first round.
