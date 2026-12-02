@@ -60,7 +60,7 @@ The main service. Exposes the following RPCs:
 
   Server-streaming RPC. Executes one or more JSON-RPC calls against a configured chain. The call goes through nodecore's full execution flow - rating-based upstream selection, cache check, retries, hedging, integrity checks - just as if it had arrived over HTTP. Multiple items in one request are returned as separate stream items so a client can read partial results as they complete.
 
-  A request can be bound to one upstream with the `upstream_selector`, see [Upstream selector](#upstream-selector).
+  A request can be bound to one upstream with the `upstream_selector`, see [Upstream selector](#upstream-selector). It can also replace some of the configured routing settings for its own items, see [Config overrides](#config-overrides).
 
 - **`NativeSubscribe(NativeSubscribeRequest) → stream NativeSubscribeReplyItem`**
 
@@ -172,6 +172,49 @@ For a `NativeCall` or `NativeSubscribe` request that carries it:
 - the locally built pending-transaction subscriptions (`newPendingTransactions`, `drpc_pendingTransactions`) do not apply upstream restrictions, this one included.
 
 The selector combines with the other selectors like any of them.
+
+## Config overrides
+
+How a request is routed is normally decided by the instance's config. A `NativeCall` request can state, setting by setting, the value it wants used for its own items instead. It does so in `NativeCallRequest.config_overrides`; a field the request leaves out keeps the configured value, and a request without `config_overrides` is routed exactly as configured. The overrides apply to every item of the request.
+
+```proto
+message ConfigOverrides {
+    BalancingStrategy balancing_strategy = 1;
+    optional bool label_balancing = 2;
+    DispatchOverrides dispatch = 3;
+    optional bool cache = 4;
+}
+
+message DispatchOverrides {
+    optional bool broadcast = 1;
+    optional bool maximum_value = 2;
+    optional bool not_null = 3;
+}
+```
+
+| Field | Value | Effect on the request's items |
+|---|---|---|
+| `balancing_strategy` | `BALANCING_STRATEGY_BASE` | round-robin over the chain's upstreams, as [`balancing-strategy: base`](05-upstream-config.md#balancing-strategy) |
+| | `BALANCING_STRATEGY_RATING` | rating order, as `balancing-strategy: rating` |
+| | not set, or a value this build does not know | as configured |
+| `label_balancing` | `false` | [`label-balancing`](05-upstream-config.md#label-balancing) is switched off: the group order, `pass-on-error` and `include-default` are skipped and the balancing strategy orders all upstreams of the chain |
+| | `true`, or not set | as configured |
+| `dispatch.broadcast`, `dispatch.maximum_value`, `dispatch.not_null` | `true` / `false` | the [dispatch policy](05-upstream-config.md#chain-defaults) is on / off, whatever `chain-defaults.<chain>.dispatch` and `mode` say |
+| | not set | as configured |
+| `cache` | `false` | the [response cache](04-cache.md) is neither read nor written |
+| | `true`, or not set | as configured |
+
+No value is rejected: one that has no effect is ignored.
+
+Things to know:
+
+- **`balancing_strategy` alone has no effect on a chain with `label-balancing`.** The groups are still walked, in rating order inside each, as in the config, where `label-balancing` keeps priority over `balancing-strategy`. To have the strategy order all upstreams, send `label_balancing: false` as well.
+- **`label_balancing: false` reaches every upstream of the chain.** Upstreams of a later group serve the request as often as the strategy picks them, and so do the upstreams that `include-default: false` keeps out of routing. With it, a request that asks for the freshest head (a height selector with a block tag) is ordered by head across the whole chain, not inside one group.
+- **A dispatch field matters only for methods whose spec declares that policy.** `dispatch.broadcast: true` does not make any other method fan out.
+- **A forced fan-out goes to the upstreams the routing yields.** On a chain with `label-balancing` and `pass-on-error: true` that is one upstream per group; together with `label_balancing: false` it is every upstream.
+- **Selectors keep filtering as before.** An upstream a selector of the request rejects does not serve it, whatever the overrides say.
+- **`NativeSubscribe` has no overrides.**
+- **An instance built before this field ignores it** and routes by its config; nothing in the reply tells the two apart. `Describe` returns the build version.
 
 ## Response signing
 

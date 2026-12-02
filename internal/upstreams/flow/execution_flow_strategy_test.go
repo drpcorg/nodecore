@@ -322,3 +322,95 @@ func TestCreateStrategyRoutingSelectorsLeaveEarlierBranchesAlone(t *testing.T) {
 	quorumCtx := quorum.WithParams(context.Background(), quorum.Params{Quorum: 1, QuorumOf: 1})
 	assert.IsType(t, &FailingStrategy{}, exec.createStrategy(quorumCtx, routedRequest(false, upstreamIdSelector("plain-up"))))
 }
+
+// label-balancing off for the request: the configured strategy takes over
+func TestCreateStrategySkipLabelBalancingUsesConfiguredStrategy(t *testing.T) {
+	ratingExec := newLabelBalancedExec(t, "").WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true})
+	assert.IsType(t, &RatingStrategy{}, ratingExec.createStrategy(context.Background(), routedRequest(false)))
+
+	baseExec := newLabelBalancedExec(t, config.BaseBalancingStrategy).WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true})
+	assert.IsType(t, &GenericStrategy{}, baseExec.createStrategy(context.Background(), routedRequest(false)))
+}
+
+// include-default is off and only "full" is ordered: without label-balancing
+// every upstream of the chain is a candidate
+func TestCreateStrategySkipLabelBalancingReachesEveryUpstream(t *testing.T) {
+	exec := newLabelBalancedExec(t, config.BaseBalancingStrategy).WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true})
+	request := routedRequest(false)
+	strategy := exec.createStrategy(context.Background(), request)
+
+	picked := mapset.NewThreadUnsafeSet[string]()
+	for range 3 {
+		upstreamId, err := strategy.SelectUpstream(request)
+		assert.NoError(t, err)
+		picked.Add(upstreamId)
+	}
+	assert.True(t, picked.Equal(mapset.NewThreadUnsafeSet("full-up", "archive-up", "plain-up")), "picked %v", picked)
+}
+
+// the config's precedence holds: a strategy override does not lift label-balancing
+func TestCreateStrategyStrategyOverrideAloneKeepsLabelBalancing(t *testing.T) {
+	exec := newLabelBalancedExec(t, "").WithConfigOverrides(ConfigOverrides{BalancingStrategy: config.BaseBalancingStrategy})
+
+	assert.IsType(t, &LabelGroupStrategy{}, exec.createStrategy(context.Background(), routedRequest(false)))
+}
+
+func TestCreateStrategyBalancingStrategyOverride(t *testing.T) {
+	onRating := newStrategyExec(t, &config.UpstreamConfig{}).WithConfigOverrides(ConfigOverrides{BalancingStrategy: config.BaseBalancingStrategy})
+	assert.IsType(t, &GenericStrategy{}, onRating.createStrategy(context.Background(), routedRequest(false)))
+
+	// the override also beats a per-chain value
+	onBase := newStrategyExec(t, &config.UpstreamConfig{
+		BalancingStrategy: config.BaseBalancingStrategy,
+		ChainDefaults:     map[string]*config.ChainDefaults{chains.ETHEREUM.String(): {BalancingStrategy: config.BaseBalancingStrategy}},
+	}).WithConfigOverrides(ConfigOverrides{BalancingStrategy: config.RatingBalancingStrategy})
+	assert.IsType(t, &RatingStrategy{}, onBase.createStrategy(context.Background(), routedRequest(false)))
+}
+
+func TestCreateStrategySkipLabelBalancingAndStrategyTogether(t *testing.T) {
+	exec := newLabelBalancedExec(t, "").WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true, BalancingStrategy: config.BaseBalancingStrategy})
+
+	assert.IsType(t, &GenericStrategy{}, exec.createStrategy(context.Background(), routedRequest(false)))
+}
+
+// nothing to skip, nothing changes
+func TestCreateStrategySkipLabelBalancingWithoutLabelBalancingConfig(t *testing.T) {
+	exec := newStrategyExec(t, &config.UpstreamConfig{BalancingStrategy: config.BaseBalancingStrategy}).WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true})
+
+	assert.IsType(t, &GenericStrategy{}, exec.createStrategy(context.Background(), routedRequest(false)))
+}
+
+// the branches ahead of the label-balancing check keep their place
+func TestCreateStrategyConfigOverridesLeaveEarlierBranchesAlone(t *testing.T) {
+	exec := newLabelBalancedExec(t, "").WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true, BalancingStrategy: config.RatingBalancingStrategy})
+
+	assert.IsType(t, &GenericStrategy{}, exec.createStrategy(context.Background(), routedRequest(true)))
+
+	quorumCtx := quorum.WithParams(context.Background(), quorum.Params{Quorum: 1, QuorumOf: 1})
+	assert.IsType(t, &FailingStrategy{}, exec.createStrategy(quorumCtx, routedRequest(false)))
+
+	// a sticky send stays bound to the upstream that created the filter
+	stickySend := protocol.NewUpstreamJsonRpcRequest("1", protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: "eth_getFilterChanges", Params: []byte(`["0x1234567890abcdef"]`)}, false, "eth")
+	stickyStrategy, ok := exec.createStrategy(context.Background(), stickySend).(*RatingStrategy)
+	if assert.True(t, ok) && assert.Len(t, stickyStrategy.additionalMatchers, 1) {
+		assert.IsType(t, &UpstreamIndexMatcher{}, stickyStrategy.additionalMatchers[0])
+	}
+}
+
+// the fresher head sits outside the first group: only a request that skips
+// label-balancing is ordered by head across the whole chain
+func TestCreateStrategySkipLabelBalancingOrdersAllUpstreamsByHead(t *testing.T) {
+	request := routedRequest(false, protocol.RequestBlockTagSelector{Tag: protocol.BlockTagLatest})
+
+	grouped := newLabelBalancedExec(t, "")
+	publishStateWithBlocks(grouped.upstreamSupervisor.GetChainSupervisor(chains.ETHEREUM), "archive-up", 200, 0, 0)
+	upstreamId, err := grouped.createStrategy(context.Background(), request).SelectUpstream(request)
+	assert.NoError(t, err)
+	assert.Equal(t, "full-up", upstreamId)
+
+	skipped := newLabelBalancedExec(t, "").WithConfigOverrides(ConfigOverrides{SkipLabelBalancing: true})
+	publishStateWithBlocks(skipped.upstreamSupervisor.GetChainSupervisor(chains.ETHEREUM), "archive-up", 200, 0, 0)
+	upstreamId, err = skipped.createStrategy(context.Background(), request).SelectUpstream(request)
+	assert.NoError(t, err)
+	assert.Equal(t, "archive-up", upstreamId)
+}

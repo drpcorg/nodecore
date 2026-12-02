@@ -326,6 +326,8 @@ type NativeCall struct {
 	Method    string
 	Payload   string
 	Selectors []*dshackle.Selector
+	// ConfigOverrides is sent as the request's config_overrides; nil sends none.
+	ConfigOverrides *dshackle.ConfigOverrides
 }
 
 func NativeCallOnce(ctx context.Context, client dshackle.BlockchainClient, call NativeCall, timeout time.Duration) (*dshackle.NativeCallReplyItem, error) {
@@ -340,6 +342,7 @@ func NativeCallOnce(ctx context.Context, client dshackle.BlockchainClient, call 
 			Selectors: call.Selectors,
 			Data:      &dshackle.NativeCallItem_Payload{Payload: []byte(call.Payload)},
 		}},
+		ConfigOverrides: call.ConfigOverrides,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("NativeCall open stream failed: %w", err)
