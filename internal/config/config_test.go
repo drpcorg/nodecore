@@ -209,6 +209,7 @@ func TestReadFullConfig(t *testing.T) {
 					Id:            "eth-upstream",
 					HeadConnector: specs.WebsocketConnector.String(),
 					HeadMode:      config.HeadModeSubscribe,
+					HeadThrottle:  headThrottleOff(),
 					PollInterval:  3 * time.Minute,
 					ChainName:     "ethereum",
 					RateLimit: &config.RateLimiterConfig{
@@ -284,6 +285,7 @@ func TestReadFullConfig(t *testing.T) {
 					Id:            "another",
 					HeadConnector: specs.RestConnector.String(),
 					HeadMode:      config.HeadModeSubscribe,
+					HeadThrottle:  headThrottleOff(),
 					PollInterval:  1 * time.Minute,
 					ChainName:     "cosmos-hub",
 					Labels:        config.UpstreamLabels{"has_grpc": "true"},

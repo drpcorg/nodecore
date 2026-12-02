@@ -83,6 +83,7 @@ func TestSetDefaultPollInterval(t *testing.T) {
 		},
 		HeadConnector:  specs.JsonRpcConnector.String(),
 		HeadMode:       config.HeadModeSubscribe,
+		HeadThrottle:   headThrottleOff(),
 		PollInterval:   1 * time.Minute,
 		ChainName:      "ethereum",
 		FailsafeConfig: &config.FailsafeConfig{},
@@ -131,6 +132,7 @@ func TestSetDefaultJsonRpcHeadConnector(t *testing.T) {
 		Id:            "eth-upstream",
 		HeadConnector: specs.JsonRpcConnector.String(),
 		HeadMode:      config.HeadModeSubscribe,
+		HeadThrottle:  headThrottleOff(),
 		PollInterval:  1 * time.Minute,
 		ChainName:     "tron",
 		Methods: &config.MethodsConfig{
@@ -182,6 +184,7 @@ func TestSetDefaultRestHeadConnector(t *testing.T) {
 		Id:            "eth-upstream",
 		HeadConnector: specs.RestConnector.String(),
 		HeadMode:      config.HeadModeSubscribe,
+		HeadThrottle:  headThrottleOff(),
 		PollInterval:  1 * time.Minute,
 		ChainName:     "injective",
 		Methods: &config.MethodsConfig{
@@ -476,6 +479,7 @@ func TestSetChainsDefault(t *testing.T) {
 					},
 					HeadConnector:  specs.JsonRpcConnector.String(),
 					HeadMode:       config.HeadModeSubscribe,
+					HeadThrottle:   headThrottleOff(),
 					PollInterval:   10 * time.Minute,
 					ChainName:      "ethereum",
 					FailsafeConfig: &config.FailsafeConfig{},
@@ -818,4 +822,15 @@ func TestConnectorNotDeclaredBySpecThenError(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-not-in-spec.yaml")
 	_, err := config.NewAppConfig()
 	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: connector 'grpc' is not supported by the 'eth' method spec of chain 'ethereum'")
+}
+
+// headThrottleOff is what an upstream gets in default mode when its chain sets no head-throttle.
+func headThrottleOff() *config.HeadThrottleConfig {
+	return &config.HeadThrottleConfig{
+		Enabled:           new(false),
+		SpeedFactor:       10,
+		MinHeadsPerSecond: 10,
+		Budget:            new(int64(2000)),
+		CheckPeriod:       10 * time.Second,
+	}
 }

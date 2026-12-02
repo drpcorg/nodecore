@@ -150,6 +150,9 @@ type Upstream struct {
 	GroupLabels       []string                 `yaml:"group-labels,omitempty"`
 	Labels            UpstreamLabels           `yaml:"labels,omitempty"`
 	LowerBounds       UpstreamLowerBounds      `yaml:"lower-bounds,omitempty"`
+	// HeadThrottle is resolved from the chain's defaults and the upstream mode in setDefaults;
+	// it is never read from the upstream's own YAML.
+	HeadThrottle *HeadThrottleConfig `yaml:"-"`
 }
 
 // hasGrpcLabel is published on every upstream configured with a gRPC-family connector
@@ -240,6 +243,7 @@ type ChainDefaults struct {
 	LocalSubscriptions *LocalSubscriptionsConfig `yaml:"local-subscriptions,omitempty"`
 	ValidateLag        *bool                     `yaml:"validate-lag,omitempty"`
 	BalancingStrategy  BalancingStrategy         `yaml:"balancing-strategy,omitempty"`
+	HeadThrottle       *HeadThrottleConfig       `yaml:"head-throttle,omitempty"`
 }
 
 // ValidateLagFor resolves whether the chain supervisor should derive upstream
@@ -803,6 +807,11 @@ func (c *ChainDefaults) validate() error {
 	}
 	if err := c.BalancingStrategy.validate(); err != nil {
 		return err
+	}
+	if c.HeadThrottle != nil {
+		if err := c.HeadThrottle.validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
