@@ -328,6 +328,15 @@ type RequestUpstreamIdSelector struct {
 
 func (RequestUpstreamIdSelector) isRequestSelector() {}
 
+// RequestUpstreamSelector admits exactly one upstream: the one whose state
+// carries UpstreamKey. The key is opaque here; it is compared whole and never
+// parsed.
+type RequestUpstreamSelector struct {
+	UpstreamKey string
+}
+
+func (RequestUpstreamSelector) isRequestSelector() {}
+
 // SelectorAppender is implemented by request holders that accept selectors
 // after construction. Callers adding a mandatory restriction must treat a
 // holder that does not implement it as an error, never skip the restriction.
@@ -471,6 +480,10 @@ type UpstreamState struct {
 	UpstreamMethods methods.Methods
 	Caps            mapset.Set[Cap]
 	UpstreamIndex   string
+	// UpstreamKey names the upstream for a client of the emerald API. Unlike
+	// the index it depends on the config alone. It is set when the upstream is
+	// created and never changes.
+	UpstreamKey string
 
 	RateLimiterBudget   *ratelimiter.RateLimitBudget
 	AutoTuneRateLimiter *ratelimiter.UpstreamAutoTune

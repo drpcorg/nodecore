@@ -110,3 +110,35 @@ func TestCompileSelectorMapsUpstreamIdSelector(t *testing.T) {
 	assert.IsType(t, &UpstreamIdMatcher{}, matcher)
 	assert.Equal(t, SuccessType, matcher.Match("a", &protocol.UpstreamState{}).Type())
 }
+
+func TestCompileSelectorMapsUpstreamSelector(t *testing.T) {
+	matcher, order := compileSelector(protocol.RequestUpstreamSelector{UpstreamKey: "a-key"}, nil, nil)
+
+	assert.Nil(t, order)
+	assert.IsType(t, &UpstreamKeyMatcher{}, matcher)
+	assert.Equal(t, SuccessType, matcher.Match("a", &protocol.UpstreamState{UpstreamKey: "a-key"}).Type())
+}
+
+// the selector is an ordinary predicate: it composes under OR and NOT like any other
+func TestUpstreamSelectorUnderOrAndNot(t *testing.T) {
+	up1 := protocol.RequestUpstreamSelector{UpstreamKey: "up1-key"}
+	up2 := protocol.RequestUpstreamSelector{UpstreamKey: "up2-key"}
+	states := map[string]*protocol.UpstreamState{
+		"up1": {UpstreamKey: "up1-key"},
+		"up2": {UpstreamKey: "up2-key"},
+		"up3": {UpstreamKey: "up3-key"},
+	}
+	admitted := func(selector protocol.RequestSelector) []string {
+		matcher, _ := compileSelector(selector, nil, nil)
+		ids := make([]string, 0)
+		for id, state := range states {
+			if matcher.Match(id, state).Type() == SuccessType {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+
+	assert.ElementsMatch(t, []string{"up1", "up2"}, admitted(protocol.RequestOrSelector{Children: []protocol.RequestSelector{up1, up2}}))
+	assert.ElementsMatch(t, []string{"up2", "up3"}, admitted(protocol.RequestNotSelector{Child: up1}))
+}

@@ -44,6 +44,10 @@ The main service. Exposes the following RPCs:
 
   Use this to drive a real-time view of which upstreams are healthy, what block heights they are at, and which capability labels they carry.
 
+- **`SubscribeUpstreamStatus(SubscribeUpstreamStatusRequest) → stream SubscribeUpstreamStatusResponse`**
+
+  Server-streaming RPC. The same information as `SubscribeChainStatus`, but for every upstream on its own instead of merged per chain: each response describes one upstream of one chain and names it with `upstream_key`. See [Upstream status stream](#upstream-status-stream).
+
 - **`Describe(DescribeRequest) → DescribeResponse`**
 
   Unary RPC. Returns the nodecore build version and one entry per served chain that has a `ChainRef`: its availability, current height, the methods available through `NativeCall`, the subscriptions available through `NativeSubscribe`, and the labels of its upstreams.
@@ -55,6 +59,8 @@ The main service. Exposes the following RPCs:
 - **`NativeCall(NativeCallRequest) → stream NativeCallReplyItem`**
 
   Server-streaming RPC. Executes one or more JSON-RPC calls against a configured chain. The call goes through nodecore's full execution flow - rating-based upstream selection, cache check, retries, hedging, integrity checks - just as if it had arrived over HTTP. Multiple items in one request are returned as separate stream items so a client can read partial results as they complete.
+
+  A request can be bound to one upstream with the `upstream_selector`, see [Upstream selector](#upstream-selector).
 
 - **`NativeSubscribe(NativeSubscribeRequest) → stream NativeSubscribeReplyItem`**
 
@@ -85,6 +91,87 @@ Used only when `server.grpc-auth.enabled: true`. The handshake is a single RPC t
 4. Sessions auto-extend on every successful use, up to `session-ttl` of inactivity. Stale sessions are evicted.
 
 This is the same handshake shape that the DRPC platform uses against its provider fleet. When `grpc-auth.enabled: false`, no session is required and all `BlockchainService` RPCs are open.
+
+## Upstream status stream
+
+`SubscribeUpstreamStatus` lets a client that does its own balancing see every upstream behind a nodecore separately. The response has the fields of `SubscribeChainStatusResponse` (`chain_description`, `build_info`, `full_response`) plus `upstream_key`, which names the upstream and is set on every response.
+
+### Upstream key
+
+The key is the upstream's `id` from the config, a `-`, and 12 hex characters, for example `upstream-2334-9f3c21ab7d10`. The 12 characters are a hash of what says where the upstream's traffic goes:
+
+| part of the upstream config | changes the key |
+|---|---|
+| `chain` (an alias of the same chain gives the same key) | yes |
+| the `type` and `url` of every connector, in any order | yes |
+| connector `headers`, `ca`, `settings` | no |
+| `labels`, `group-labels`, `methods`, `lower-bounds` | no |
+| `failsafe-config`, rate limits, `head-connector`, `head-mode`, `poll-interval`, `options` | no |
+
+What follows from that:
+
+- **The key depends on the config alone.** It is the same after a restart, after a config reload that did not touch the upstream, and on two nodecore instances with the same config. A client can keep what it learned about an upstream across all of these.
+- **The key changes only when the `id` points somewhere else.** Then the old key is reported unavailable and the upstream is announced under the new key.
+- **A credential in a connector URL is part of the URL**, so replacing it changes the key. A credential in `headers` does not.
+- A client should treat the key as one opaque value: store it as received and send it back unchanged in the [upstream selector](#upstream-selector). The hash has a fixed length, so if the `id` is needed it is the key without its last 13 characters.
+
+### Responses
+
+A response is one of four kinds:
+
+| kind | content | when |
+|---|---|---|
+| full | `full_response = true`, `build_info`, and all seven events: status, supported methods, lower bounds, head, finalization blocks, supported subscriptions, node labels | the first time the stream reports this upstream instance |
+| delta | only the events that changed | any later change |
+| resync | all events except the head | once a minute, for every reported upstream |
+| unavailable | one status event, unavailable | the upstream was removed; sent once |
+
+Details a client relies on:
+
+- **The first response waits for a head.** An upstream is reported once it has a head, as a chain is in `SubscribeChainStatus`.
+- **One response may carry several events.** A delta can hold the head together with other events. A client must apply every event of a response.
+- **The resync repairs lost updates.** It repeats the whole upstream without its head. The head is added only when it differs from the last head the stream sent for that upstream, so an unchanged head is never sent twice.
+- **A removed upstream is reported unavailable once** and then no longer mentioned.
+- **A replaced upstream arrives as a full response.** A config reload that changes an upstream replaces it. If its key did not change, the full response comes under the same key; when the replacement has no head yet, the key is reported unavailable first and the full response follows with the head. If its key changed, the old key is reported unavailable and the full response comes under the new key, in that order.
+- **Status** is the upstream's own status, including the verdict of the head-lag check.
+- **Labels** are sent as a single node with quorum 1.
+- A chain without a `ChainRef` is not reported.
+
+### Throttling
+
+`min_interval_ms` in the request is the minimum time between two responses that carry the state of the same upstream: its status, supported methods, lower bounds, finalization blocks, supported subscriptions or node labels. `0` (the default) sends every change at once. With a positive value:
+
+- a state update about an upstream that was quiet for at least the interval goes out immediately, so the first response about an upstream is never delayed;
+- state updates that follow within the interval are held and merged into one response, the latest value of each event winning;
+- the interval counts from when the previous response with that upstream's state was sent.
+
+The throttle is per upstream: a busy upstream does not delay a quiet one.
+
+**The head is not throttled.** A new head goes out as soon as nodecore has it, whatever the interval:
+
+- while state is held, the head goes out alone and the state follows when its interval is over. A client can therefore receive a head before a status change that happened at the same moment;
+- a response that carries only a head does not count for the interval;
+- when nothing holds the state back, a head and state that are pending together share one response;
+- the resync follows the same rule: a head it carries is sent at once, the rest of it when the interval is over.
+
+With a positive `min_interval_ms` the rate of responses about an upstream is therefore bounded by its head rate, not by the interval.
+
+The interval does not carry over a removal. Once an upstream has been reported unavailable because it was removed, the stream keeps nothing about it, so an upstream that comes back under the same key is announced again and its full response goes out at once, however recently the unavailable status was sent.
+
+## Upstream selector
+
+`Selector` has the member `upstream_selector` with one field, `upstream_key`. It admits exactly one upstream, the one a `SubscribeUpstreamStatus` response named with that [key](#upstream-key). The key is compared as a whole; a selector with an empty key is rejected.
+
+For a `NativeCall` or `NativeSubscribe` request that carries it:
+
+- only that upstream serves the request. Retries, hedging, dispatch fan-out and integrity re-checks have no other upstream to go to, and the upstream's own error is the response;
+- if the upstream cannot serve - it is unavailable, does not support the method, was removed, or its key changed - the request fails with `no available upstreams`;
+- an upstream that was replaced by a config reload but kept its key still serves the request;
+- the request is not routed by `label-balancing`; the chain's `balancing-strategy` applies to the one admitted upstream;
+- the response cache is used as for any other request: the selector decides which upstream may answer, not what the answer is;
+- the locally built pending-transaction subscriptions (`newPendingTransactions`, `drpc_pendingTransactions`) do not apply upstream restrictions, this one included.
+
+The selector combines with the other selectors like any of them.
 
 ## Response signing
 

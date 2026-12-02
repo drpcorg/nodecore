@@ -247,6 +247,24 @@ func (u *UpstreamIdMatcher) Match(upstreamId string, _ *protocol.UpstreamState) 
 	return UpstreamIdResponse{}
 }
 
+// UpstreamKeyMatcher admits the one upstream whose state carries the key - the
+// upstream a client named with an upstream selector. An empty key admits
+// nothing, so a state that has no key is never matched by accident.
+type UpstreamKeyMatcher struct {
+	key string
+}
+
+func NewUpstreamKeyMatcher(key string) *UpstreamKeyMatcher {
+	return &UpstreamKeyMatcher{key: key}
+}
+
+func (u *UpstreamKeyMatcher) Match(_ string, state *protocol.UpstreamState) MatchResponse {
+	if u.key != "" && state != nil && state.UpstreamKey == u.key {
+		return SuccessResponse{}
+	}
+	return UpstreamKeyResponse{}
+}
+
 type HeightMatcher struct{ height int64 }
 
 func NewHeightMatcher(height int64) *HeightMatcher { return &HeightMatcher{height: height} }

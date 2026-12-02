@@ -446,3 +446,24 @@ func TestLabelCacheKeyIgnoresUpstreamIdSelector(t *testing.T) {
 	ids := protocol.RequestUpstreamIdSelector{Ids: mapset.NewThreadUnsafeSet("a")}
 	assert.Empty(t, protocol.LabelCacheKey([]protocol.RequestSelector{ids}))
 }
+
+// an upstream key is free text, so it is quoted
+func TestUpstreamSelectorKeyIsInjective(t *testing.T) {
+	a := protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de82"}
+	b := protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de83"}
+	assert.NotEqual(t, a.Key(), b.Key())
+	assert.NotEqual(t, a.Key(), protocol.RequestUpstreamIdSelector{Ids: mapset.NewThreadUnsafeSet("up1-4b945076de82")}.Key())
+	assert.NotEqual(t,
+		protocol.RequestUpstreamSelector{UpstreamKey: `a"),upstream_key("b`}.Key(),
+		protocol.RequestAndSelector{Children: []protocol.RequestSelector{
+			protocol.RequestUpstreamSelector{UpstreamKey: "a"}, protocol.RequestUpstreamSelector{UpstreamKey: "b"},
+		}}.Key())
+	assert.Equal(t, a.Key(), protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de82"}.Key())
+}
+
+// naming one upstream picks which node answers, not what it answers
+func TestLabelCacheKeyIgnoresUpstreamSelector(t *testing.T) {
+	selector := protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de82"}
+	assert.Empty(t, protocol.LabelCacheKey([]protocol.RequestSelector{selector}))
+	assert.Empty(t, protocol.LabelCacheKey([]protocol.RequestSelector{protocol.RequestAndSelector{Children: []protocol.RequestSelector{selector}}}))
+}

@@ -154,3 +154,22 @@ func TestMapDshackleVersionSelectorsFailClosedForMalformedVersion(t *testing.T) 
 	unsupported = maxSelector.(protocol.RequestUnsupportedSelector)
 	assert.Contains(t, unsupported.Reason, "max version selector value geth is not a valid semver")
 }
+
+func upstreamSelectorOf(key string) *dshackle.Selector {
+	return &dshackle.Selector{SelectorType: &dshackle.Selector_UpstreamSelector{
+		UpstreamSelector: &dshackle.UpstreamSelector{UpstreamKey: key},
+	}}
+}
+
+// the key is opaque: it is taken as sent, untrimmed and unparsed
+func TestMapDshackleSelectorMapsUpstreamSelector(t *testing.T) {
+	assert.Equal(t, protocol.RequestUpstreamSelector{UpstreamKey: "up1-4b945076de82"}, mapDshackleSelector(upstreamSelectorOf("up1-4b945076de82")))
+	assert.Equal(t, protocol.RequestUpstreamSelector{UpstreamKey: " up1 "}, mapDshackleSelector(upstreamSelectorOf(" up1 ")))
+}
+
+func TestMapDshackleSelectorRejectsUpstreamSelectorWithoutKey(t *testing.T) {
+	rejected := protocol.RequestUnsupportedSelector{Reason: "upstream selector needs an upstream_key"}
+
+	assert.Equal(t, rejected, mapDshackleSelector(upstreamSelectorOf("")))
+	assert.Equal(t, rejected, mapDshackleSelector(&dshackle.Selector{SelectorType: &dshackle.Selector_UpstreamSelector{}}))
+}
