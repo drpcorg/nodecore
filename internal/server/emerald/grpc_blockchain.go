@@ -126,7 +126,9 @@ func (s *GrpcBlockchainService) NativeCall(request *dshackle.NativeCallRequest, 
 		flow.NewSubCtx(configuredChain.Chain),
 		s.appCtx.QuorumRegistry,
 		s.appCtx.SubEngineRegistry,
-	)
+	).
+		WithConfigOverrides(mapConfigOverrides(request.GetConfigOverrides()))
+
 	executionFlow.AddHooks(
 		flow.NewMethodBanHook(s.appCtx.UpstreamSupervisor),
 		dimensions.NewDimensionHook(s.appCtx.DimensionTracker),

@@ -425,6 +425,7 @@ The `chain-defaults` section defines per-chain baseline settings. `<chain>.optio
   * `broadcast` - Enables fan-out broadcast for method specs with `dispatch: broadcast` (for example transaction propagation). In `default` mode this falls back to `false`; in `strict` mode it falls back to `true`.
   * `maximum-value` - Enables fan-out maximum-value aggregation for method specs with `dispatch: maximum-value` (for example nonce-like reads). In `default` mode this falls back to `false`; in `strict` mode it falls back to `true`.
   * `not-null` - Enables sequential retry for method specs with `dispatch: not-null`. In `default` mode this falls back to `false` to avoid extra upstream requests; in `strict` mode it falls back to `true`. See [Method specs](https://github.com/drpcorg/public/blob/main/docs/method-specs.md#settings) for dispatch semantics
+  * A gRPC `NativeCall` request can switch each of the three policies on or off for itself, see [Config overrides](12-grpc-server.md#config-overrides)
 * `<chain>.poll-interval` - How often nodecore polls upstreams of that chain for new head / finality information
   * Example: `ethereum.poll-interval: 45s` means all Ethereum upstreams are polled every 45 seconds unless overridden. The **_default_** is `1m` in `mode: default`, and the chain's expected block time in `mode: strict`
 * `<chain>.label-balancing` - Per-chain override of the global [label-balancing](#label-balancing) block. When set it fully replaces the global block for this chain
@@ -600,6 +601,9 @@ not routed by label-balancing: the client named what it wants, so the group orde
 `pass-on-error` and `include-default` are skipped for that request and the chain's
 [`balancing-strategy`](#balancing-strategy) orders the upstreams the header admits.
 
+A gRPC `NativeCall` request can switch label-balancing off for itself, see
+[Config overrides](12-grpc-server.md#config-overrides).
+
 ## balancing-strategy
 
 ```yaml
@@ -623,6 +627,9 @@ not already handled by a more specific routing path (sticky-send, quorum, dispat
 It is configured as a **global default** under `upstream-config.balancing-strategy` (applies to
 every chain) and can be **overridden per chain** under `chain-defaults.<chain>.balancing-strategy`.
 Resolution order is per-chain override → global default → `rating`.
+
+A gRPC `NativeCall` request can name the strategy for itself, see
+[Config overrides](12-grpc-server.md#config-overrides).
 
 ## upstreams
 

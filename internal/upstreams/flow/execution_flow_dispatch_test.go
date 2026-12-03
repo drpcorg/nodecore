@@ -145,3 +145,83 @@ func TestCreateRequestProcessorUsesNotNullWhenEnabled(t *testing.T) {
 	require.True(t, ok)
 	assert.IsType(t, &NotNullRequestProcessor{}, cacheProc.delegate)
 }
+
+func dispatchExec(mode config.UpstreamMode, overrides ConfigOverrides) *GenericExecutionFlow {
+	specs_utils.LoadMethodSpecs()
+	exec := &GenericExecutionFlow{
+		chain: chains.ETHEREUM,
+		appConfig: &config.AppConfig{UpstreamConfig: &config.UpstreamConfig{
+			IntegrityConfig: &config.IntegrityConfig{},
+			Mode:            mode,
+		}},
+	}
+	return exec.WithConfigOverrides(overrides)
+}
+
+func dispatchRequest(method string) protocol.RequestHolder {
+	return protocol.NewUpstreamJsonRpcRequest("1", protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: method}, false, "eth")
+}
+
+// default mode has every policy off: the override switches one on
+func TestCreateRequestProcessorDispatchOverrideForcesOn(t *testing.T) {
+	broadcast := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true)})
+	assert.IsType(t, &FanoutRequestProcessor{}, broadcast.createRequestProcessor(dispatchRequest("eth_sendRawTransaction")))
+
+	maximumValue := dispatchExec(config.DefaultMode, ConfigOverrides{MaximumValue: new(true)})
+	assert.IsType(t, &FanoutRequestProcessor{}, maximumValue.createRequestProcessor(dispatchRequest("eth_getTransactionCount")))
+
+	notNull := dispatchExec(config.DefaultMode, ConfigOverrides{NotNull: new(true)})
+	cacheProc, ok := notNull.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")).(*CacheRequestProcessor)
+	require.True(t, ok)
+	assert.IsType(t, &NotNullRequestProcessor{}, cacheProc.delegate)
+}
+
+// strict mode has every policy on: the override switches one off
+func TestCreateRequestProcessorDispatchOverrideForcesOff(t *testing.T) {
+	for method, overrides := range map[string]ConfigOverrides{
+		"eth_sendRawTransaction":   {Broadcast: new(false)},
+		"eth_getTransactionCount":  {MaximumValue: new(false)},
+		"eth_getTransactionByHash": {NotNull: new(false)},
+	} {
+		exec := dispatchExec(config.StrictMode, overrides)
+		cacheProc, ok := exec.createRequestProcessor(dispatchRequest(method)).(*CacheRequestProcessor)
+		require.True(t, ok, method)
+		assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate, method)
+	}
+}
+
+// each policy reads its own field only
+func TestCreateRequestProcessorDispatchOverrideIsPerPolicy(t *testing.T) {
+	exec := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true)})
+
+	cacheProc, ok := exec.createRequestProcessor(dispatchRequest("eth_getTransactionCount")).(*CacheRequestProcessor)
+	require.True(t, ok)
+	assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate)
+}
+
+// a method without a dispatch policy ignores the fields
+func TestCreateRequestProcessorDispatchOverrideIgnoredWithoutPolicy(t *testing.T) {
+	exec := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true), MaximumValue: new(true), NotNull: new(true)})
+
+	cacheProc, ok := exec.createRequestProcessor(dispatchRequest("eth_call")).(*CacheRequestProcessor)
+	require.True(t, ok)
+	assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate)
+}
+
+func TestCreateRequestProcessorSkipCacheLeavesProcessorsUnwrapped(t *testing.T) {
+	plain := dispatchExec(config.DefaultMode, ConfigOverrides{SkipCache: true})
+	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequest("eth_call")))
+	// a dispatch method whose policy is off
+	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")))
+
+	notNull := dispatchExec(config.StrictMode, ConfigOverrides{SkipCache: true})
+	assert.IsType(t, &NotNullRequestProcessor{}, notNull.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")))
+}
+
+// integrity is not overridable and was never cache-wrapped
+func TestCreateRequestProcessorSkipCacheKeepsIntegrity(t *testing.T) {
+	exec := dispatchExec(config.DefaultMode, ConfigOverrides{SkipCache: true})
+	exec.appConfig.UpstreamConfig.IntegrityConfig.Enabled = true
+
+	assert.IsType(t, &IntegrityRequestProcessor{}, exec.createRequestProcessor(dispatchRequest("eth_blockNumber")))
+}

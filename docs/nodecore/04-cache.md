@@ -44,6 +44,8 @@ nodecore performs two core cache operations: **Receive** and **Store**.
    - If a policy defines `object-max-size`, the response is measured, and if its size exceeds the configured value, it will not be cached
    - If a policy defines `cache-empty: true`, then responses that match one of the recognized empty values (`0x`, `[]`, `null`, `{}`) will also be cached
 
+A gRPC `NativeCall` request can keep the cache out of its own items: with `cache: false` in its [config overrides](12-grpc-server.md#config-overrides) neither operation runs for that request.
+
 ## Fields
 
 - `receive-timeout` - Defines the maximum time nodecore waits for cache lookups during a **Receive** operation. If no cached result is returned within the configured timeout, the request continues to the upstream provider as usual. **_Default_**: `1s`
