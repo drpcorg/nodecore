@@ -21,7 +21,7 @@ func (a jsonRpcNativeCallAdapter) BuildRequest(
 ) (protocol.RequestHolder, *dshackle.NativeCallReplyItem) {
 	payload := item.GetPayload()
 	if len(payload) == 0 {
-		payload = []byte("[]")
+		payload = emptyParams(chain)
 	}
 	if !json.Valid(payload) {
 		return nil, withNoUpstreamId(a.ErrorItem(item.GetId(), protocol.ClientError(fmt.Errorf("payload is not a valid JSON value")), nil))
@@ -37,6 +37,15 @@ func (a jsonRpcNativeCallAdapter) BuildRequest(
 		return protocol.NewStreamUpstreamJsonRpcRequest(requestID, body, chain.MethodSpec, selectors...), nil
 	}
 	return protocol.NewUpstreamJsonRpcRequest(requestID, body, false, chain.MethodSpec, selectors...), nil
+}
+
+// emptyParams stands in for params the client left out. stellar-rpc takes
+// params by name and rejects an array.
+func emptyParams(chain *chains.ConfiguredChain) []byte {
+	if chain != nil && chain.Type == chains.Stellar {
+		return []byte("{}")
+	}
+	return []byte("[]")
 }
 
 func (jsonRpcNativeCallAdapter) SendReply(
