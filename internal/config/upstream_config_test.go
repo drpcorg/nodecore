@@ -814,6 +814,43 @@ func TestConnectorSettingsHttpOnWebsocketConnectorThenError(t *testing.T) {
 	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: http settings are not applicable to the 'websocket' connector")
 }
 
+func TestConnectorSettingsGrpcMaxResponseSizeDefaultsTo512MB(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/head-mode-poll.yaml")
+	appConfig, err := config.NewAppConfig()
+	require.NoError(t, err)
+
+	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
+	assert.Nil(t, connector.Settings)
+	assert.Equal(t, config.DefaultGrpcMaxResponseBytes, connector.GrpcMaxResponseBytes())
+	assert.Equal(t, 512<<20, config.DefaultGrpcMaxResponseBytes)
+}
+
+func TestConnectorSettingsGrpcMaxResponseSizeParsed(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-grpc-max-response-size.yaml")
+	appConfig, err := config.NewAppConfig()
+	require.NoError(t, err)
+
+	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
+	require.NotNil(t, connector.Settings)
+	require.NotNil(t, connector.Settings.Grpc)
+	assert.Equal(t, "64MB", connector.Settings.Grpc.MaxResponseSize)
+	assert.Equal(t, 64<<20, connector.GrpcMaxResponseBytes())
+}
+
+func TestConnectorSettingsInvalidGrpcMaxResponseSizeThenError(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-invalid-grpc-max-response-size.yaml")
+	_, err := config.NewAppConfig()
+	assert.ErrorContains(t, err, "error during upstream 'sui-upstream' validation, cause: grpc max-response-size: size must be in KB or MB")
+}
+
+// grpc settings on a connector that is not a grpc client would be silently ignored, so the
+// config is rejected instead.
+func TestConnectorSettingsGrpcOnHttpConnectorThenError(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-grpc-on-http.yaml")
+	_, err := config.NewAppConfig()
+	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: grpc settings are not applicable to the 'json-rpc' connector")
+}
+
 func TestConnectorNotDeclaredBySpecThenError(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-not-in-spec.yaml")
 	_, err := config.NewAppConfig()
