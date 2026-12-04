@@ -99,7 +99,7 @@ func TestUpstreamKeyIgnoresTheOtherSettings(t *testing.T) {
 	changed.RateLimitBudget = "budget"
 	changed.GroupLabels = []string{"archive"}
 	changed.Labels = config.UpstreamLabels{"provider": "some"}
-	changed.LowerBounds = config.UpstreamLowerBounds{"state": 100}
+	changed.LowerBounds = config.UpstreamLowerBounds{"state": config.FixedBound(100)}
 
 	assert.Equal(t, upstreamKey(keyTestConfig(), chains.ETHEREUM), upstreamKey(changed, chains.ETHEREUM))
 }

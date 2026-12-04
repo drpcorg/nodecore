@@ -122,7 +122,7 @@ func NewGenericUpstream(
 		[]event_processors.UpstreamStateEventProcessor{
 			CreateBlockEventProcessor(ctx, conf, specifics.probe, configuredChain),
 			CreateHeadEventProcessor(ctx, conf, configuredChain.Chain, headProcessor),
-			CreateLowerBoundsEventProcessor(ctx, conf, specifics.probe),
+			CreateLowerBoundsEventProcessor(ctx, conf, specifics.probe, headProcessor),
 			CreateHealthEventProcessor(ctx, conf, specifics.probe),
 			CreateSettingsEventProcessor(ctx, conf, configuredChain, specifics.probe, creationData.compatibleClients),
 			CreateLabelsEventProcessor(ctx, conf, specifics.probe),

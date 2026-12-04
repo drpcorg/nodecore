@@ -347,8 +347,10 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 
 	ctx := context.Background()
 	detected := lower_bounds.NewGenericLowerBoundProcessorWithDelay(ctx, "up-1", 1, time.Millisecond, []lower_bounds.LowerBoundDetector{stateDetector, blockDetector})
-	manual := map[protocol.LowerBoundType]int64{protocol.StateBound: 1, protocol.TraceBound: 1, protocol.BlockBound: 10}
-	processor := lower_bounds.WithManualBounds(ctx, "up-1", manual, detected)
+	manual := map[protocol.LowerBoundType]lower_bounds.ManualBound{
+		protocol.StateBound: {Value: 1}, protocol.TraceBound: {Value: 1}, protocol.BlockBound: {Value: 10},
+	}
+	processor := lower_bounds.WithManualBounds(ctx, "up-1", manual, detected, nil)
 	sub := processor.Subscribe("sub-1")
 	defer sub.Unsubscribe()
 	processor.Start()
@@ -359,7 +361,7 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 		event := waitForLowerBound(t, sub.Events, time.Second)
 		published[event.Type] = event.Bound
 	}
-	assert.Equal(t, manual, published)
+	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.StateBound: 1, protocol.TraceBound: 1, protocol.BlockBound: 10}, published)
 
 	event := waitForLowerBound(t, sub.Events, time.Second)
 	assert.Equal(t, protocol.LogsBound, event.Type)
@@ -374,7 +376,7 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 }
 
 func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
-	processor := lower_bounds.WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]int64{protocol.StateBound: 5}, nil)
+	processor := lower_bounds.WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]lower_bounds.ManualBound{protocol.StateBound: {Value: 5}}, nil, nil)
 	require.NotNil(t, processor)
 	sub := processor.Subscribe("sub-1")
 	defer sub.Unsubscribe()

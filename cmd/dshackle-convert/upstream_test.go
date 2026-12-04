@@ -78,12 +78,12 @@ connection:
 		},
 		Options:     &chains.Options{DisableChainValidation: new(true)},
 		Methods:     &config.MethodsConfig{EnableMethods: []string{"parity_trace", "eth_custom"}, DisableMethods: []string{"admin_shutdown"}},
-		LowerBounds: config.UpstreamLowerBounds{"state": 100},
+		LowerBounds: config.UpstreamLowerBounds{"state": config.FixedBound(100), "tx": config.HeadBound(-1000)},
 	}, out)
 	text := reportText(t, r)
 	assert.Contains(t, text, "  methods.enabled[eth_custom].quorum (eth-1): per-method quorum is not supported\n")
 	assert.Contains(t, text, "  methods.enabled[net_version].static (eth-1): static responses are not supported; the method was not enabled\n")
-	assert.Contains(t, text, "  additional-settings.manual-lower-bounds.tx (eth-1): head-relative bounds are not supported; nodecore bounds are static\n")
+	assert.NotContains(t, text, "manual-lower-bounds")
 	assert.NotContains(t, text, "role")
 	assert.Empty(t, up.unread())
 }
@@ -124,7 +124,7 @@ connection:
 			Headers: map[string]string{"X-Api-Key": "abc"}}},
 		Options:     &chains.Options{ValidationInterval: 20 * time.Second},
 		Methods:     &config.MethodsConfig{EnableMethods: []string{"GET#/customMethod"}, DisableMethods: []string{"GET#/getAddressInformation"}},
-		LowerBounds: config.UpstreamLowerBounds{"block": 100},
+		LowerBounds: config.UpstreamLowerBounds{"block": config.FixedBound(100)},
 	}, all[0])
 	assert.Equal(t, &config.Upstream{
 		Id: "ton-1-v3", ChainName: "ton",
@@ -388,6 +388,8 @@ func TestConvertUpstreamWarnings(t *testing.T) {
 			[]string{"additional-settings.manual-lower-bounds.bogus"}, unknownBoundMsg},
 		{"bound below one", build(bounds("state: {type: fixed, value: 0}"), "", ""),
 			[]string{"additional-settings.manual-lower-bounds.state"}, boundTooSmallMsg},
+		{"head bound not negative", build(bounds("state: {type: head, value: 0}"), "", ""),
+			[]string{"additional-settings.manual-lower-bounds.state"}, "a head bound must be negative"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
