@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -382,9 +383,27 @@ const DefaultHttpResponseTimeout = 60 * time.Second
 // set - validate rejects the others rather than ignoring them silently.
 type ConnectorSettings struct {
 	Http *HttpConnectorSettings `yaml:"http,omitempty"`
+	Grpc *GrpcConnectorSettings `yaml:"grpc,omitempty"`
 }
 type HttpConnectorSettings struct {
 	ResponseTimeout *time.Duration `yaml:"response-timeout"`
+}
+
+// DefaultGrpcMaxResponseBytes lifts grpc-go's 4MB default receive cap: a proxy must not
+// impose a lower response-size ceiling than its clients accept. Sui end-of-epoch
+// checkpoints are well above 4MB, and Sui's own client accepts up to 512MB.
+const DefaultGrpcMaxResponseBytes = 512 << 20
+
+// maxGrpcMaxResponseBytes keeps the cap within what nodecore can pass on: its own gRPC
+// servers (the dshackle NativeCall server and the chain ingress) keep grpc-go's default
+// send cap of math.MaxInt32, so a larger message would be received only to fail on the
+// way out.
+const maxGrpcMaxResponseBytes = math.MaxInt32
+
+type GrpcConnectorSettings struct {
+	// MaxResponseSize caps one response message the connector receives - a unary reply
+	// or one frame of a server stream. A size string such as "64MB" or "512KB".
+	MaxResponseSize string `yaml:"max-response-size,omitempty"`
 }
 
 var httpConnectorTypes = []specs.ApiConnectorType{
@@ -404,6 +423,21 @@ func (a *ApiConnectorConfig) HttpResponseTimeout() time.Duration {
 	}
 	return *a.Settings.Http.ResponseTimeout
 }
+
+// GrpcMaxResponseBytes is the grpc connector's receive cap in bytes.
+func (a *ApiConnectorConfig) GrpcMaxResponseBytes() int {
+	if a == nil || a.Settings == nil || a.Settings.Grpc == nil || a.Settings.Grpc.MaxResponseSize == "" {
+		return DefaultGrpcMaxResponseBytes
+	}
+	// the string is checked by validate at config load; a hand-built config with a
+	// malformed size keeps the default rather than failing every call
+	size, err := parseSize(a.Settings.Grpc.MaxResponseSize)
+	if err != nil || size > maxGrpcMaxResponseBytes {
+		return DefaultGrpcMaxResponseBytes
+	}
+	return int(size)
+}
+
 func (s *ConnectorSettings) validate(connectorName string, connectorType specs.ApiConnectorType) error {
 	if s == nil {
 		return nil
@@ -415,6 +449,28 @@ func (s *ConnectorSettings) validate(connectorName string, connectorType specs.A
 		if err := s.Http.validate(); err != nil {
 			return err
 		}
+	}
+	if s.Grpc != nil {
+		if !specs.IsGrpcApiConnectorType(connectorType) {
+			return fmt.Errorf("grpc settings are not applicable to the '%s' connector", connectorName)
+		}
+		if err := s.Grpc.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *GrpcConnectorSettings) validate() error {
+	if g.MaxResponseSize == "" {
+		return nil
+	}
+	size, err := parseSize(g.MaxResponseSize)
+	if err != nil {
+		return fmt.Errorf("grpc max-response-size: %s", err.Error())
+	}
+	if size > maxGrpcMaxResponseBytes {
+		return fmt.Errorf("grpc max-response-size can't exceed %dMB", maxGrpcMaxResponseBytes>>20)
 	}
 	return nil
 }
