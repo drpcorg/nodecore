@@ -142,11 +142,11 @@ func (g *GrpcServer) shutdown() {
 func transportOptions(tlsConfig *config.TlsConfig) ([]grpc.ServerOption, error) {
 	options := make([]grpc.ServerOption, 0)
 	if tlsConfig != nil && tlsConfig.Enabled {
-		creds, err := credentials.NewServerTLSFromFile(tlsConfig.Certificate, tlsConfig.Key)
+		tlsCfg, err := tlsConfig.ServerTLSConfig()
 		if err != nil {
 			return nil, err
 		}
-		options = append(options, grpc.Creds(creds))
+		options = append(options, grpc.Creds(credentials.NewTLS(tlsCfg)))
 	}
 	return options, nil
 }

@@ -1,0 +1,15 @@
+server:
+  port: 9095
+  tls:
+    enabled: true
+    certificate: /some/path/cert
+    key: /some/path/key
+    post-quantum-only: true
+
+upstream-config:
+  upstreams:
+    - id: eth-upstream
+      chain: ethereum
+      connectors:
+        - type: json-rpc
+          url: https://test.com

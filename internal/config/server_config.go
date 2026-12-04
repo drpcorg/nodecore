@@ -124,6 +124,8 @@ type TlsConfig struct {
 	Certificate string `yaml:"certificate,omitempty"`
 	Key         string `yaml:"key,omitempty"`
 	Ca          string `yaml:"ca,omitempty"`
+	// PostQuantumOnly restricts every TLS listener to TLS 1.3 with the hybrid X25519MLKEM768 key exchange.
+	PostQuantumOnly bool `yaml:"post-quantum-only,omitempty"`
 }
 
 func (s *ServerConfig) validate() error {

@@ -146,6 +146,38 @@ func TestEchoServerServesTls(t *testing.T) {
 	}
 }
 
+func TestEchoServerPostQuantumOnly(t *testing.T) {
+	certPath, keyPath := writeSelfSignedCert(t)
+	server := http_server.NewEchoServer(echoingAppCtx())
+
+	addr := freeAddr(t)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- server.Start(addr, &config.TlsConfig{Enabled: true, Certificate: certPath, Key: keyPath, PostQuantumOnly: true})
+	}()
+	defer func() {
+		require.NoError(t, server.Shutdown(context.Background()))
+		assert.ErrorIs(t, <-stopped, http.ErrServerClosed)
+	}()
+
+	hybrid := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	var resp *http.Response
+	require.Eventually(t, func() bool {
+		var err error
+		_, resp, err = getBody(hybrid, "https://"+addr+"/")
+		return err == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, tls.X25519MLKEM768, resp.TLS.CurveID)
+
+	classical := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		InsecureSkipVerify: true,
+		CurvePreferences:   []tls.CurveID{tls.X25519, tls.CurveP256},
+	}}}
+	_, _, err := getBody(classical, "https://"+addr+"/")
+	assert.Error(t, err, "a client without ML-KEM must fail the handshake")
+}
+
 func TestEchoServerReportsAFailedStart(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -56,6 +56,7 @@ server:
   - `certificate` - Path to the TLS certificate file. **_Required_**
   - `key` - Path to the TLS private key file. **_Required_**
   - `ca` - Path to a Certificate Authority (CA) certificate file to validate client certificates
+  - `post-quantum-only` - Accept only TLS 1.3 with the hybrid post-quantum key exchange `X25519MLKEM768` on every TLS listener (HTTP, gRPC, gRPC ingress). A client without ML-KEM (Go before 1.24, OpenSSL before 3.5, or one limited to classical groups) fails the handshake instead of falling back to `X25519`. Enable it only when every client is known to support the hybrid group. **_Default_**: `false`
 - `grpc-auth` - Signature-based authentication for the gRPC API. See [gRPC API](12-grpc-server.md) for the full handshake model
   - `enabled` - whether gRPC auth is required. **_Default_**: `false`
   - `public-key-owner` - identifier of the entity that owns the external public key (used in logs and audit trails). **_Default_**: `drpc`

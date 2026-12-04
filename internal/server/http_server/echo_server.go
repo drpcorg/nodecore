@@ -36,7 +36,12 @@ func NewEchoServer(e *echo.Echo, options ...func(*http.Server)) *EchoServer {
 func (s *EchoServer) Start(addr string, tlsCfg *config.TlsConfig) error {
 	s.server.Addr = addr
 	if tlsCfg != nil && tlsCfg.Enabled {
-		return s.server.ListenAndServeTLS(tlsCfg.Certificate, tlsCfg.Key)
+		serverTLS, err := tlsCfg.ServerTLSConfig()
+		if err != nil {
+			return err
+		}
+		s.server.TLSConfig = serverTLS
+		return s.server.ListenAndServeTLS("", "")
 	}
 	return s.server.ListenAndServe()
 }
