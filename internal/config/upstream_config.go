@@ -394,8 +394,10 @@ type HttpConnectorSettings struct {
 // checkpoints are well above 4MB, and Sui's own client accepts up to 512MB.
 const DefaultGrpcMaxResponseBytes = 512 << 20
 
-// maxGrpcMaxResponseBytes is the largest receive cap grpc-go takes: it compares the
-// message length against an int, and treats math.MaxInt32 as its own "no limit".
+// maxGrpcMaxResponseBytes keeps the cap within what nodecore can pass on: its own gRPC
+// servers (the dshackle NativeCall server and the chain ingress) keep grpc-go's default
+// send cap of math.MaxInt32, so a larger message would be received only to fail on the
+// way out.
 const maxGrpcMaxResponseBytes = math.MaxInt32
 
 type GrpcConnectorSettings struct {

@@ -712,7 +712,7 @@ upstreams:
 
 `grpc` applies to the `grpc` and `grpc-additional` connectors.
 
-  * `max-response-size` - The largest single message the connector accepts from the node: a unary reply, or one frame of a server stream. A larger message fails the call with `RESOURCE_EXHAUSTED`. The default lifts grpc-go's own 4MB cap, which large responses easily exceed. The same size format as `max-request-size`: a positive integer followed by `KB` or `MB`, binary units. At most `2047MB`, the largest cap grpc-go takes. **_Default_**: `512MB`
+  * `max-response-size` - The largest single message the connector accepts from the node: a unary reply, or one frame of a server stream. A larger message fails the call with `RESOURCE_EXHAUSTED`. The default lifts grpc-go's own 4MB cap, which large responses easily exceed. The same size format as [`max-request-size`](02-server-config.md#request-limits): a positive integer followed by `KB` or `MB`, binary units. At most `2047MB`: nodecore's own gRPC servers can't send a larger message on to the client. **_Default_**: `512MB`
 
 ```yaml
 upstreams:
