@@ -209,6 +209,33 @@ func TestUnaryRequestProcessorTranslatesGetBlockNumber(t *testing.T) {
 	assert.Equal(t, `850000`, string(unaryRespWrapper.Response.ResponseResult()))
 }
 
+func TestUnaryRequestProcessorTranslatedRequestKeepsOverrides(t *testing.T) {
+	overrides := protocol.ConfigOverrides{SkipUpstreamRetry: true, SkipCache: true}
+	request := bitcoinJsonRpcRequest(t, "getblocknumber", `[]`)
+	request.RequestOptions().SetConfigOverrides(overrides)
+
+	apiConnector := mocks.NewConnectorMockWithType(specs.JsonRpcConnector)
+	upstream := bitcoinTestUpstream(apiConnector, 850_000)
+	upSupervisor := mocks.NewUpstreamSupervisorMock()
+	strategy := mocks.NewMockStrategy()
+
+	upSupervisor.On("GetExecutor").Return(test_utils.CreateExecutor())
+	strategy.On("SelectUpstream", request).Return("id", nil)
+	upSupervisor.On("GetUpstream", "id").Return(upstream)
+	apiConnector.On("SendRequest", mock.Anything, mock.Anything).
+		Return(protocol.NewSimpleHttpUpstreamResponse("223", []byte(`850000`), protocol.JsonRpc))
+
+	processor := NewUnaryRequestProcessor(chains.BITCOIN, upSupervisor)
+	response := processor.ProcessRequest(context.Background(), strategy, request)
+
+	unaryRespWrapper := response.(*UnaryResponse).ResponseWrapper
+	require.False(t, unaryRespWrapper.Response.HasError())
+	require.Len(t, apiConnector.Calls, 1)
+	sent := apiConnector.Calls[0].Arguments.Get(1).(protocol.RequestHolder)
+	assert.Equal(t, "getblockcount", sent.Method())
+	assert.Equal(t, overrides, sent.RequestOptions().ConfigOverrides())
+}
+
 func TestUnaryRequestProcessorListUnspentInvalidParamsNoUpstreamCall(t *testing.T) {
 	request := bitcoinJsonRpcRequest(t, "listunspent", `[1, 9999999]`)
 

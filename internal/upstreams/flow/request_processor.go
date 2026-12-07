@@ -9,6 +9,7 @@ import (
 
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams"
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/pkg/chains"
@@ -121,6 +122,7 @@ func executeUnaryRequest(
 	parsedParam := request.ParseParams(ctx)
 	result, err := upstreamSupervisor.
 		GetExecutor().
+		Without(resilience.SkippedFlowPolicies(request.RequestOptions().ConfigOverrides())...).
 		WithContext(ctx).
 		GetWithExecution(func(exec failsafe.Execution[*protocol.ResponseHolderWrapper]) (*protocol.ResponseHolderWrapper, error) {
 			upstreamId, err := upstreamStrategy.SelectUpstream(request)
@@ -205,6 +207,9 @@ func sendUnaryRequest(
 				Response:   protocol.NewTotalFailureFromErr(request.Id(), err, request.RequestType()),
 			}, nil
 		}
+		// a translator builds a new request; the upstream's own retry reads the
+		// overrides from the one it is sent
+		translated.RequestOptions().SetConfigOverrides(request.RequestOptions().ConfigOverrides())
 		upstreamRequest = translated
 	}
 

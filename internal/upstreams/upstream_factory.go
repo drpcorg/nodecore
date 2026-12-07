@@ -28,6 +28,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/dimensions"
 	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/nodecore/internal/ratelimiter"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams/blocks"
 	"github.com/drpcorg/nodecore/internal/upstreams/compatible_clients"
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
@@ -37,7 +38,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/validations"
 	"github.com/drpcorg/nodecore/internal/upstreams/ws"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/rs/zerolog/log"
 	"github.com/samber/lo"
 )
@@ -63,7 +63,7 @@ type UpstreamFactory interface {
 	Create(
 		ctx context.Context,
 		conf *config.Upstream,
-		executor failsafe.Executor[protocol.ResponseHolder],
+		executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 		upstreamIndex int,
 	) (Upstream, error)
 }
@@ -99,7 +99,7 @@ func NewGenericUpstreamFactory(
 func (f *GenericUpstreamFactory) Create(
 	ctx context.Context,
 	conf *config.Upstream,
-	executor failsafe.Executor[protocol.ResponseHolder],
+	executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 	upstreamIndex int,
 ) (Upstream, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -165,7 +165,7 @@ func (f *GenericUpstreamFactory) createUpstreamConnectors(
 	ctx context.Context,
 	conf *config.Upstream,
 	configuredChain *chains.ConfiguredChain,
-	executor failsafe.Executor[protocol.ResponseHolder],
+	executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 ) (*connectorsInfo, error) {
 	apiConnectors := make([]connectors.ApiConnector, 0)
 	var headConnector connectors.ApiConnector

@@ -8,11 +8,11 @@ import (
 
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +79,7 @@ func (h *healthSupervisorStub) GetChainSupervisor(chain chains.Chain) upstreams.
 }
 func (h *healthSupervisorStub) GetChainSupervisors() []upstreams.ChainSupervisor { return h.chains }
 func (h *healthSupervisorStub) GetUpstream(string) upstreams.Upstream            { return nil }
-func (h *healthSupervisorStub) GetExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper] {
+func (h *healthSupervisorStub) GetExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
 	return nil
 }
 func (h *healthSupervisorStub) StartUpstreams() {}

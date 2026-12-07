@@ -126,8 +126,7 @@ func (s *GrpcBlockchainService) NativeCall(request *dshackle.NativeCallRequest, 
 		flow.NewSubCtx(configuredChain.Chain),
 		s.appCtx.QuorumRegistry,
 		s.appCtx.SubEngineRegistry,
-	).
-		WithConfigOverrides(mapConfigOverrides(request.GetConfigOverrides()))
+	)
 
 	executionFlow.AddHooks(
 		flow.NewMethodBanHook(s.appCtx.UpstreamSupervisor),
@@ -287,6 +286,7 @@ func (s *GrpcBlockchainService) buildNativeCallRequests(
 	requests := make([]protocol.RequestHolder, 0, len(request.GetItems()))
 	items := make(map[string]nativeCallItem, len(request.GetItems()))
 	preResponses := make([]*dshackle.NativeCallReplyItem, 0)
+	overrides := mapConfigOverrides(request.GetConfigOverrides())
 
 	for _, item := range request.GetItems() {
 		adapter := adapterFor(item)
@@ -300,6 +300,7 @@ func (s *GrpcBlockchainService) buildNativeCallRequests(
 			preResponses = append(preResponses, failure)
 			continue
 		}
+		builtRequest.RequestOptions().SetConfigOverrides(overrides)
 		requests = append(requests, builtRequest)
 		items[builtRequest.Id()] = nativeCallItem{adapter: adapter, nonce: item.GetNonce()}
 	}

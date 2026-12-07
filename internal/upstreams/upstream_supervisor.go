@@ -15,7 +15,6 @@ import (
 	choice "github.com/drpcorg/nodecore/internal/upstreams/fork_choice"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/utils"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/rs/zerolog/log"
 )
 
@@ -61,7 +60,7 @@ type GenericUpstreamSupervisor struct {
 
 	eventsChan      chan supervisorEvent
 	upstreamsConfig *config.UpstreamConfig
-	executor        failsafe.Executor[*protocol.ResponseHolderWrapper]
+	executor        *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper]
 	tracker         dimensions.DimensionTracker
 
 	upstreamIndicesCounter int
@@ -85,7 +84,7 @@ func NewGenericUpstreamSupervisor(
 		eventsChan:                make(chan supervisorEvent, 1000),
 		upstreamsConfig:           upstreamsConfig,
 		tracker:                   tracker,
-		executor:                  createFlowExecutor(upstreamsConfig.FailsafeConfig),
+		executor:                  resilience.NewFlowPolicyExecutor(upstreamsConfig.FailsafeConfig),
 		upstreamIndicesCounter:    1,
 		upstreamFactory:           upstreamFactory,
 		removalGrace:              removalGracePeriod,
@@ -121,7 +120,7 @@ func (b *GenericUpstreamSupervisor) GetUpstream(upstreamId string) Upstream {
 	return nil
 }
 
-func (b *GenericUpstreamSupervisor) GetExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper] {
+func (b *GenericUpstreamSupervisor) GetExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
 	return b.executor
 }
 
@@ -210,29 +209,6 @@ func sortedOrNil(ids []string) []string {
 	return ids
 }
 
-func createFlowExecutor(failsafeConfig *config.FailsafeConfig) failsafe.Executor[*protocol.ResponseHolderWrapper] {
-	policies := make([]failsafe.Policy[*protocol.ResponseHolderWrapper], 0)
-
-	if failsafeConfig.HedgeConfig != nil {
-		policies = append(policies, resilience.CreateFlowParallelHedgePolicy(failsafeConfig.HedgeConfig))
-	}
-	if failsafeConfig.RetryConfig != nil {
-		policies = append(policies, resilience.CreateFlowRetryPolicy(failsafeConfig.RetryConfig))
-	}
-
-	return resilience.CreateFlowExecutor(policies...)
-}
-
-func createUpstreamExecutor(failsafeConfig *config.FailsafeConfig) failsafe.Executor[protocol.ResponseHolder] {
-	policies := make([]failsafe.Policy[protocol.ResponseHolder], 0)
-
-	if failsafeConfig.RetryConfig != nil {
-		policies = append(policies, resilience.CreateUpstreamRetryPolicy(failsafeConfig.RetryConfig))
-	}
-
-	return resilience.CreateUpstreamExecutor(policies...)
-}
-
 // createUpstreams builds the instances in parallel and waits for that. Creation is local
 // work (no dial, no probe, nothing started), so it is safe while an older instance of the same
 // id is still running. A creation failure is a config or environment error (connector
@@ -250,7 +226,7 @@ func (b *GenericUpstreamSupervisor) createUpstreams(confs []*config.Upstream) []
 		b.upstreamIndicesCounter++
 
 		creations.Go(func() {
-			up, err := b.upstreamFactory.Create(b.ctx, conf, createUpstreamExecutor(conf.FailsafeConfig), index)
+			up, err := b.upstreamFactory.Create(b.ctx, conf, resilience.NewUpstreamPolicyExecutor(conf.FailsafeConfig), index)
 			if err != nil {
 				log.Error().Err(err).Msgf("couldn't create upstream %s", conf.Id)
 				return

@@ -21,6 +21,7 @@ type UpstreamJsonRpcRequest struct {
 	requestKey      string
 	specMethod      *specs.Method
 	requestObserver *RequestObserver
+	options         RequestOptions
 	selectors       []RequestSelector
 
 	parsed   bool
@@ -245,6 +246,11 @@ func (u *UpstreamJsonRpcRequest) SpecMethod() *specs.Method {
 
 func (u *UpstreamJsonRpcRequest) RequestObserver() *RequestObserver {
 	return u.requestObserver
+}
+
+// RequestOptions is never nil: the options live in the request itself.
+func (u *UpstreamJsonRpcRequest) RequestOptions() *RequestOptions {
+	return &u.options
 }
 
 func (u *UpstreamJsonRpcRequest) RequestParams() *RequestParams {
