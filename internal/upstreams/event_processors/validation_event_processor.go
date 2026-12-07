@@ -47,8 +47,8 @@ func (b *GenericSettingsEventProcessor) Start() {
 					log.Info().Msgf("stopping settings validations events of upstream '%s'", b.upstreamId)
 					return
 				case <-time.After(b.validationInterval):
-					// The verdict is reported every tick. GenericUpstream.processStateEvents owns
-					// the valid/invalid state and ignores repeats, which is what lets a Valid tick
+					// The verdict is reported every tick. The upstream's state reducer owns the
+					// valid/invalid state and ignores repeats, which is what lets a Valid tick
 					// re-admit an upstream that something else (the head guard) removed.
 					result := b.Validate(ctx)
 					if ctx.Err() != nil {

@@ -81,8 +81,6 @@ type UpstreamSupervisor interface {
 
 type Upstream interface {
 	Start()
-	Resume()
-	PartialStop()
 	Stop()
 	Running() bool
 

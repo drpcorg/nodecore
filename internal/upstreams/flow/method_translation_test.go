@@ -15,7 +15,6 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils"
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -141,23 +140,17 @@ func TestSatsToBtc(t *testing.T) {
 }
 
 func bitcoinTestUpstream(connector connectors.ApiConnector, headHeight uint64) *upstreams.GenericUpstream {
-	upState := utils.NewAtomic[protocol.UpstreamState]()
 	state := protocol.DefaultUpstreamState(mocks.NewMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil)
 	state.HeadData = protocol.NewBlockWithHeight(headHeight)
-	upState.Store(state)
 
-	return upstreams.NewGenericUpstreamWithParams(
-		"id",
-		chains.BITCOIN,
-		[]connectors.ApiConnector{connector},
-		&config.Upstream{Id: "id", PollInterval: 10 * time.Millisecond, Options: &chains.Options{InternalTimeout: 5 * time.Second}},
-		"00012",
-		upState,
-		nil,
-		nil,
-		nil,
-		false,
-	)
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "id",
+		Chain:      chains.BITCOIN,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     &config.Upstream{Id: "id", PollInterval: 10 * time.Millisecond, Options: &chains.Options{InternalTimeout: 5 * time.Second}},
+		Index:      "00012",
+		State:      state,
+	})
 }
 
 func TestUnaryRequestProcessorTranslatesListUnspent(t *testing.T) {

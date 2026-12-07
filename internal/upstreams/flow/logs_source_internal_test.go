@@ -19,7 +19,6 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils"
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -38,9 +37,14 @@ func logsTestUpConfig() *config.Upstream {
 func logsTestUpstream(id string, connector connectors.ApiConnector) *upstreams.GenericUpstream {
 	cfg := logsTestUpConfig()
 	cfg.Id = id
-	state := utils.NewAtomic[protocol.UpstreamState]()
-	state.Store(protocol.DefaultUpstreamState(logsMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil))
-	return upstreams.NewGenericUpstreamWithParams(id, chains.ETHEREUM, []connectors.ApiConnector{connector}, cfg, "00012", state, nil, nil, nil, false)
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         id,
+		Chain:      chains.ETHEREUM,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     cfg,
+		Index:      "00012",
+		State:      protocol.DefaultUpstreamState(logsMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil),
+	})
 }
 
 func logsMethodsMock() *mocks.MethodsMock {

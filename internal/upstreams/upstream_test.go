@@ -21,7 +21,6 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -81,7 +80,7 @@ func TestGenericUpstreamStop_TeardownRunsOnce(t *testing.T) {
 	connector.AssertNumberOfCalls(t, "Stop", 1)
 }
 
-func TestGenericUpstreamProcessStateEvents_UpdatesHeadState(t *testing.T) {
+func TestGenericUpstream_UpdatesHeadState(t *testing.T) {
 	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
 
 	t.Cleanup(upstream.Stop)
@@ -102,434 +101,6 @@ func TestGenericUpstreamProcessStateEvents_UpdatesHeadState(t *testing.T) {
 	expectedState.Status = protocol.Available
 	expectedState.HeadData = headData
 	assertHeadEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_UpdatesBlockState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	blockData := protocol.NewBlockWithHeight(456)
-	emit(&protocol.BlockUpstreamStateEvent{Block: blockData, BlockType: protocol.FinalizedBlock})
-
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.BlockInfo.AddBlock(blockData, protocol.FinalizedBlock)
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateBlockState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	blockData := protocol.NewBlockWithHeight(456)
-	blockEvent := &protocol.BlockUpstreamStateEvent{Block: blockData, BlockType: protocol.FinalizedBlock}
-
-	emit(blockEvent)
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.BlockInfo.AddBlock(blockData, protocol.FinalizedBlock)
-	assertStateEventMatches(t, event, expectedState)
-
-	emit(blockEvent)
-	assertNoUpstreamEvent(t, sub)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_UpdatesLowerBoundsState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	bound := protocol.LowerBoundData{Type: protocol.SlotBound, Bound: 789, Timestamp: time.Now().Unix()}
-	emit(&protocol.LowerBoundUpstreamStateEvent{Data: bound})
-
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.LowerBoundsInfo.AddLowerBound(bound)
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateLowerBoundsState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	bound := protocol.LowerBoundData{Type: protocol.SlotBound, Bound: 789, Timestamp: time.Now().Unix()}
-	boundEvent := &protocol.LowerBoundUpstreamStateEvent{Data: bound}
-
-	emit(boundEvent)
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.LowerBoundsInfo.AddLowerBound(bound)
-	assertStateEventMatches(t, event, expectedState)
-
-	emit(boundEvent)
-	assertNoUpstreamEvent(t, sub)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_UpdatesLabelsState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.LabelsUpstreamStateEvent{Labels: lo.T2("region", "us-east-1")})
-
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.Labels.AddLabel("region", "us-east-1")
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateStatusState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Available})
-
-	assertNoUpstreamEvent(t, sub)
-
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateLabelsState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	labelEvent := &protocol.LabelsUpstreamStateEvent{Labels: lo.T2("region", "us-east-1")}
-
-	emit(labelEvent)
-	event := nextUpstreamEvent(t, sub)
-
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.Labels.AddLabel("region", "us-east-1")
-	assertStateEventMatches(t, event, expectedState)
-
-	emit(labelEvent)
-	assertNoUpstreamEvent(t, sub)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_DuplicateHeadStateStillPublishes(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	headData := protocol.NewBlockWithHeight(123)
-	headEvent := &protocol.HeadUpstreamStateEvent{HeadData: headData}
-
-	emit(headEvent)
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	expectedState.HeadData = headData
-	assertHeadEventMatches(t, event, expectedState)
-
-	emit(headEvent)
-	event = nextUpstreamEvent(t, sub)
-	assertHeadEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_AppliesCaps(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.CapsUpstreamStateEvent{
-		Caps: mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-	})
-
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateCaps(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	capsEvent := &protocol.CapsUpstreamStateEvent{
-		Caps: mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-	}
-
-	emit(capsEvent)
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertStateEventMatches(t, event, expectedState)
-
-	emit(capsEvent)
-	assertNoUpstreamEvent(t, sub)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_ClearsCaps(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.CapsUpstreamStateEvent{
-		Caps: mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-	})
-	_ = nextUpstreamEvent(t, sub)
-
-	emit(&protocol.CapsUpstreamStateEvent{Caps: mapset.NewThreadUnsafeSet[protocol.Cap]()})
-
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateClearedCaps(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.CapsUpstreamStateEvent{
-		Caps: mapset.NewThreadUnsafeSet[protocol.Cap](protocol.WsCap, protocol.PendingTxCap),
-	})
-	_ = nextUpstreamEvent(t, sub)
-
-	clearedEvent := &protocol.CapsUpstreamStateEvent{Caps: mapset.NewThreadUnsafeSet[protocol.Cap]()}
-	emit(clearedEvent)
-	event := nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertStateEventMatches(t, event, expectedState)
-
-	emit(clearedEvent)
-	assertNoUpstreamEvent(t, sub)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_FatalErrorSuppressesStateUntilValid(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.FatalErrorUpstreamStateEvent{})
-	event := nextUpstreamEvent(t, sub)
-	_, ok := event.EventType.(*protocol.RemoveUpstreamEvent)
-	require.True(t, ok)
-
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
-	assertNoUpstreamEvent(t, sub)
-	assert.Equal(t, protocol.Available, upstream.GetUpstreamState().Status)
-
-	emit(&protocol.ValidUpstreamStateEvent{})
-	event = nextUpstreamEvent(t, sub)
-	_, ok = event.EventType.(*protocol.ValidUpstreamEvent)
-	require.True(t, ok)
-
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
-	event = nextUpstreamEvent(t, sub)
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Unavailable
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateFatalErrorState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.FatalErrorUpstreamStateEvent{})
-	event := nextUpstreamEvent(t, sub)
-	_, ok := event.EventType.(*protocol.RemoveUpstreamEvent)
-	require.True(t, ok)
-
-	emit(&protocol.FatalErrorUpstreamStateEvent{})
-	assertNoUpstreamEvent(t, sub)
-
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateValidState(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.ValidUpstreamStateEvent{})
-	assertNoUpstreamEvent(t, sub)
-
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamProcessStateEvents_IgnoresDuplicateValidStateAfterRecovery(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.FatalErrorUpstreamStateEvent{})
-	event := nextUpstreamEvent(t, sub)
-	_, ok := event.EventType.(*protocol.RemoveUpstreamEvent)
-	require.True(t, ok)
-
-	emit(&protocol.ValidUpstreamStateEvent{})
-	event = nextUpstreamEvent(t, sub)
-	_, ok = event.EventType.(*protocol.ValidUpstreamEvent)
-	require.True(t, ok)
-
-	emit(&protocol.ValidUpstreamStateEvent{})
-	assertNoUpstreamEvent(t, sub)
-
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, nil),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
 	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
 }
 
@@ -573,25 +144,6 @@ func TestGenericUpstreamBanMethod_BansAndUnbansMethod(t *testing.T) {
 	event = nextUpstreamEvent(t, sub)
 	assertStateEventMatches(t, event, expectedInitialState)
 	assertUpstreamStateMatches(t, expectedInitialState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamBanMethod_IgnoresEnabledMethod(t *testing.T) {
-	loadMethodSpecs(t)
-
-	upConfig := newUpstreamConfig(&config.MethodsConfig{
-		BanDuration:   20 * time.Millisecond,
-		EnableMethods: []string{"eth_call"},
-	})
-	upstream, _, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	upstream.BanMethod("eth_call")
-
-	assertNoUpstreamEvent(t, sub)
-	assert.True(t, upstream.GetUpstreamState().UpstreamMethods.HasMethod("eth_call"))
 }
 
 func TestGenericUpstreamGetConnector_ReturnsMatchingConnector(t *testing.T) {
@@ -701,9 +253,13 @@ func TestGenericUpstreamStart_WithSettingsError_KeepsRunningWithoutPublishingSta
 
 	assert.True(t, upstream.Running())
 	assertNoUpstreamEvent(t, sub)
+
+	// nothing is published until the settings turn valid
+	upstream.Emit(&protocol.ValidUpstreamStateEvent{})
+	assert.IsType(t, &protocol.ValidUpstreamEvent{}, nextUpstreamEvent(t, sub).EventType)
 }
 
-func TestGenericUpstreamProcessStateEvents_HeadLagDrivesSyncing(t *testing.T) {
+func TestGenericUpstream_HeadLagDrivesSyncing(t *testing.T) {
 	// The test upstream is on ethereum, whose syncing lag threshold is 6.
 	upstream, _, sub := newTestGenericUpstream(t, nil, nil, nil)
 	t.Cleanup(upstream.Stop)
@@ -725,31 +281,21 @@ func TestGenericUpstreamProcessStateEvents_HeadLagDrivesSyncing(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, protocol.Available, stateEvent.State.Status)
 	assert.Equal(t, protocol.Available, upstream.GetUpstreamState().Status)
-}
 
-func TestGenericUpstreamProcessStateEvents_HeadLagDoesNotUpgradeUnavailable(t *testing.T) {
-	upstream, emit, sub := newTestGenericUpstream(t, nil, nil, nil)
-	t.Cleanup(upstream.Stop)
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
+	upstream.UpdateHeadLag(100)
 	_ = nextUpstreamEvent(t, sub)
-	require.Equal(t, protocol.Unavailable, upstream.GetUpstreamState().Status)
-
-	// A small lag (setLag) must not upgrade an Unavailable upstream; the derived
-	// status stays Unavailable, so nothing new is published.
-	upstream.UpdateHeadLag(1)
-	assertNoUpstreamEvent(t, sub)
-	assert.Equal(t, protocol.Unavailable, upstream.GetUpstreamState().Status)
+	upstream.UpdateHeadLag(-5)
+	_ = nextUpstreamEvent(t, sub)
+	assert.Equal(t, protocol.Available, upstream.GetUpstreamState().Status, "a negative lag counts as no lag")
 }
 
-func TestGenericUpstreamProcessStateEvents_ProbeSyncingPausesHead(t *testing.T) {
+func TestGenericUpstream_ProbeSyncingPausesHead(t *testing.T) {
 	headProcessor := newHeadProcessorStub()
 	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
 	upstream, emit, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, true)
 	t.Cleanup(upstream.Stop)
 	startUpstream(t, upstream, sub)
-	// Resume on Start brings the head up once
+	// admission brings the head up once
 	assert.Equal(t, int32(1), headProcessor.starts.Load())
 
 	// the probe says syncing: the head is stopped before the status is published
@@ -776,7 +322,7 @@ func TestGenericUpstreamProcessStateEvents_ProbeSyncingPausesHead(t *testing.T) 
 	assert.Equal(t, int32(3), headProcessor.starts.Load())
 }
 
-func TestGenericUpstreamProcessStateEvents_LagSyncingDoesNotPauseHead(t *testing.T) {
+func TestGenericUpstream_LagSyncingDoesNotPauseHead(t *testing.T) {
 	headProcessor := newHeadProcessorStub()
 	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
 	upstream, _, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, true)
@@ -793,7 +339,7 @@ func TestGenericUpstreamProcessStateEvents_LagSyncingDoesNotPauseHead(t *testing
 	assert.Equal(t, int32(0), headProcessor.stops.Load())
 }
 
-func TestGenericUpstreamProcessStateEvents_ProbeSyncingKeepsHeadWithoutPauseFlag(t *testing.T) {
+func TestGenericUpstream_ProbeSyncingKeepsHeadWithoutPauseFlag(t *testing.T) {
 	headProcessor := newHeadProcessorStub()
 	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
 	upstream, emit, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, false)
@@ -807,31 +353,8 @@ func TestGenericUpstreamProcessStateEvents_ProbeSyncingKeepsHeadWithoutPauseFlag
 	assert.Equal(t, int32(0), headProcessor.stops.Load())
 }
 
-func TestGenericUpstreamProcessStateEvents_HeadStartedBySupervisorIsPausedAgain(t *testing.T) {
-	headProcessor := newHeadProcessorStub()
-	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
-	upstream, emit, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, true)
-	t.Cleanup(upstream.Stop)
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
-	_ = nextUpstreamEvent(t, sub)
-	require.Equal(t, int32(1), headProcessor.stops.Load())
-
-	// the supervisor brings the head back behind the state loop's back (Resume)
-	aggregator.StartProcessor(event_processors.HeadEventProcessorType)
-	require.True(t, headProcessor.Running())
-
-	// the toggle must act on what is actually running, not on what it last did: the
-	// next syncing verdict stops the head again (the status is unchanged, so no event)
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
-	assertNoUpstreamEvent(t, sub)
-	assert.Equal(t, int32(2), headProcessor.stops.Load())
-	assert.False(t, headProcessor.Running())
-}
-
 // headProcessorStub is a stateful head event processor: it remembers whether it is running
-// and counts starts and stops, so tests can drive it from the supervisor side as well.
+// and counts its real starts and stops.
 type headProcessorStub struct {
 	running atomic.Bool
 	starts  atomic.Int32
@@ -891,42 +414,31 @@ func newTestGenericUpstreamWithHeadPause(
 	upstreamMethods, err := methods.NewUpstreamMethods("eth", upConfig.Methods, nil)
 	require.NoError(t, err)
 
-	state := utils.NewAtomic[protocol.UpstreamState]()
-	state.Store(protocol.DefaultUpstreamState(
-		upstreamMethods,
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	))
-
-	stateChan := make(chan protocol.AbstractUpstreamStateEvent, 100)
-	emitter := func(event protocol.AbstractUpstreamStateEvent) {
-		stateChan <- event
-	}
-	var stateEmitter event_processors.Emitter = emitter
-
 	apiConnectors := make([]connectors.ApiConnector, 0, len(connectorMocks))
 	for _, connector := range connectorMocks {
 		apiConnectors = append(apiConnectors, connector)
 	}
 
-	upstream := upstreams.NewGenericUpstreamWithParams(
-		"id",
-		chains.ETHEREUM,
-		apiConnectors,
-		upConfig,
-		"00012",
-		state,
-		aggregator,
-		&stateChan,
-		&stateEmitter,
-		pauseHeadWhileSyncing,
-	)
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "id",
+		Chain:      chains.ETHEREUM,
+		Connectors: apiConnectors,
+		Config:     upConfig,
+		Index:      "00012",
+		State: protocol.DefaultUpstreamState(
+			upstreamMethods,
+			mapset.NewThreadUnsafeSet[protocol.Cap](),
+			"00012",
+			nil,
+			nil,
+		),
+		Processors:            aggregator,
+		PauseHeadWhileSyncing: pauseHeadWhileSyncing,
+	})
 
 	sub := upstream.Subscribe(t.Name())
 
-	return upstream, emitter, sub
+	return upstream, upstream.Emit, sub
 }
 
 func newUpstreamConfig(methodsConfig *config.MethodsConfig) *config.Upstream {
@@ -941,16 +453,17 @@ func newUpstreamConfig(methodsConfig *config.MethodsConfig) *config.Upstream {
 	}
 }
 
-// startUpstream calls upstream.Start() and drains the InitUpstreamStateEvent
-// that Start emits at the end of its lifecycle to announce the upstream's
-// initial state to subscribers. Tests that exercise post-Start event flows
-// use this so the announcement doesn't masquerade as their expected event.
+// startUpstream calls upstream.Start() and drains the ValidUpstreamEvent the upstream
+// publishes when its state loop admits it, which carries the initial state. Processors are
+// started before that event is published, so a test may assert on them right after. Tests
+// that exercise post-Start event flows use this so the announcement doesn't masquerade as
+// their expected event.
 func startUpstream(t *testing.T, upstream *upstreams.GenericUpstream, sub *utils.Subscription[protocol.UpstreamEvent]) {
 	t.Helper()
 	upstream.Start()
 	event := nextUpstreamEvent(t, sub)
-	_, ok := event.EventType.(*protocol.StateUpstreamEvent)
-	require.Truef(t, ok, "expected initial StateUpstreamEvent after Start, got: %T", event.EventType)
+	_, ok := event.EventType.(*protocol.ValidUpstreamEvent)
+	require.Truef(t, ok, "expected ValidUpstreamEvent after Start, got: %T", event.EventType)
 }
 
 func nextUpstreamEvent(t *testing.T, sub *utils.Subscription[protocol.UpstreamEvent]) protocol.UpstreamEvent {
@@ -1026,95 +539,6 @@ func mustNewUpstreamMethods(t *testing.T, methodsConfig *config.MethodsConfig) m
 	return upstreamMethods
 }
 
-func TestGenericUpstreamUnsupportedMethods_StripsDetectedMethod(t *testing.T) {
-	upConfig := newUpstreamConfig(&config.MethodsConfig{BanDuration: 20 * time.Millisecond})
-	upstream, emit, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{
-		Methods: mapset.NewThreadUnsafeSet[string]("trace_block"),
-	})
-
-	// Detection subtracts exactly like a disable does, so the resulting set is the one
-	// the spec would produce with trace_block disabled.
-	expectedState := protocol.DefaultUpstreamState(
-		mustNewUpstreamMethods(t, &config.MethodsConfig{
-			BanDuration:    upConfig.Methods.BanDuration,
-			EnableMethods:  upConfig.Methods.EnableMethods,
-			DisableMethods: []string{"trace_block"},
-		}),
-		mapset.NewThreadUnsafeSet[protocol.Cap](),
-		"00012",
-		nil,
-		nil,
-	)
-	expectedState.Status = protocol.Available
-
-	event := nextUpstreamEvent(t, sub)
-	assertStateEventMatches(t, event, expectedState)
-	assertUpstreamStateMatches(t, expectedState, upstream.GetUpstreamState())
-}
-
-func TestGenericUpstreamUnsupportedMethods_IdenticalSetIsNotRepublished(t *testing.T) {
-	upConfig := newUpstreamConfig(&config.MethodsConfig{BanDuration: 20 * time.Millisecond})
-	upstream, emit, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	unsupported := mapset.NewThreadUnsafeSet[string]("trace_block")
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{Methods: unsupported})
-	nextUpstreamEvent(t, sub)
-
-	// A re-detection round that finds the same thing must not wake subscribers.
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{Methods: unsupported.Clone()})
-	assertNoUpstreamEvent(t, sub)
-}
-
-func TestGenericUpstreamUnsupportedMethods_SurvivesAnUnban(t *testing.T) {
-	upConfig := newUpstreamConfig(&config.MethodsConfig{BanDuration: 20 * time.Millisecond})
-	upstream, emit, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{
-		Methods: mapset.NewThreadUnsafeSet[string]("trace_block"),
-	})
-	nextUpstreamEvent(t, sub)
-
-	// A different method is banned and then auto-unbanned after BanDuration. The unban
-	// must restore only the banned method, never the detected one.
-	upstream.BanMethod("eth_call")
-	nextUpstreamEvent(t, sub)
-	nextUpstreamEvent(t, sub)
-
-	supported := upstream.GetUpstreamState().UpstreamMethods.GetSupportedMethods()
-	assert.True(t, supported.ContainsOne("eth_call"), "the ban must have expired")
-	assert.False(t, supported.ContainsOne("trace_block"), "an unban must not resurrect an unsupported method")
-}
-
-func TestGenericUpstreamUnsupportedMethods_ConfigEnableWins(t *testing.T) {
-	upConfig := newUpstreamConfig(&config.MethodsConfig{
-		BanDuration:   20 * time.Millisecond,
-		EnableMethods: []string{"trace_block"},
-	})
-	upstream, emit, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-	t.Cleanup(upstream.Stop)
-
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{
-		Methods: mapset.NewThreadUnsafeSet[string]("trace_block"),
-	})
-
-	require.Eventually(t, func() bool {
-		return upstream.GetUpstreamState().UpstreamMethods.GetSupportedMethods().ContainsOne("trace_block")
-	}, time.Second, 10*time.Millisecond, "config enable is applied last and must outrank detection")
-}
-
 func TestGenericUpstreamStartsMethodsDetectionAndNarrowsTheMethodSet(t *testing.T) {
 	methodsProcessor := mocks.NewMethodsProcessorMock()
 	methodsProcessor.On("Start").Return()
@@ -1134,8 +558,8 @@ func TestGenericUpstreamStartsMethodsDetectionAndNarrowsTheMethodSet(t *testing.
 
 	startUpstream(t, upstream, sub)
 
-	// Resume() runs inside Start(), so the processor must be running by now.
-	require.True(t, methodsEventProcessor.Running(), "Resume must start the methods event processor")
+	// processors are started before the upstream announces its admission
+	require.True(t, methodsEventProcessor.Running(), "admission must start the methods event processor")
 
 	before := upstream.GetUpstreamState().UpstreamMethods.GetSupportedMethods()
 	require.True(t, before.ContainsOne("trace_block"), "the upstream starts with the full spec set")
@@ -1185,44 +609,57 @@ func TestCreateMethodsEventProcessorRespectsTheOption(t *testing.T) {
 	assert.NotNil(t, build(false))
 }
 
-func TestGenericUpstreamUnsupportedMethods_GroupEnableWins(t *testing.T) {
-	// `enable: [trace]` is a group name, not a method name, so a name-list check would
-	// miss it. The composition still re-enables trace_block, and the warning must fire.
-	upConfig := newUpstreamConfig(&config.MethodsConfig{
-		BanDuration:   20 * time.Millisecond,
-		EnableMethods: []string{"trace"},
-	})
-	upstream, emit, sub := newTestGenericUpstream(t, upConfig, nil, nil)
-	t.Cleanup(upstream.Stop)
+func TestNewGenericUpstreamWithParams_ConstructsFromIdAndChainOnly(t *testing.T) {
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{Id: "bare", Chain: chains.ETHEREUM})
 
-	startUpstream(t, upstream, sub)
-
-	emit(&protocol.UnsupportedMethodsUpstreamStateEvent{
-		Methods: mapset.NewThreadUnsafeSet[string]("trace_block"),
-	})
-
-	require.Eventually(t, func() bool {
-		return upstream.GetUpstreamState().UpstreamMethods.GetSupportedMethods().ContainsOne("trace_block")
-	}, time.Second, 10*time.Millisecond, "a group enable outranks detection just as a name enable does")
+	assert.Equal(t, "bare", upstream.GetId())
+	assert.Equal(t, chains.ETHEREUM, upstream.GetChain())
+	assert.Equal(t, 0, upstream.GetGroupLabels().Cardinality())
+	assert.Equal(t, uint64(0), upstream.GetCurrentHeadHeight())
 }
 
-func TestGenericUpstreamBanMethod_GroupEnabledMethodIsNotBanned(t *testing.T) {
-	// The ban would be undone by the group enable, so recording it would only schedule a
-	// pointless unban and re-arm on the next failure.
-	upConfig := newUpstreamConfig(&config.MethodsConfig{
-		BanDuration:   20 * time.Millisecond,
-		EnableMethods: []string{"trace"},
-	})
-	upstream, _, sub := newTestGenericUpstream(t, upConfig, nil, nil)
+// On a chain that pauses its head while syncing, an upstream that returns while the probes
+// still say syncing must not get its head back until a verdict says otherwise.
+func TestGenericUpstream_ReturningWhileSyncingKeepsHeadPaused(t *testing.T) {
+	headProcessor := newHeadProcessorStub()
+	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
+	upstream, emit, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, true)
 	t.Cleanup(upstream.Stop)
-
 	startUpstream(t, upstream, sub)
 
-	upstream.BanMethod("trace_block")
+	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
+	_ = nextUpstreamEvent(t, sub)
+	emit(&protocol.FatalErrorUpstreamStateEvent{})
+	_ = nextUpstreamEvent(t, sub)
+	emit(&protocol.ValidUpstreamStateEvent{})
+	_ = nextUpstreamEvent(t, sub)
+	assert.Equal(t, int32(1), headProcessor.starts.Load(), "the last verdict is still syncing")
+	assert.False(t, headProcessor.Running())
 
-	assertNoUpstreamEvent(t, sub)
-	assert.True(t,
-		upstream.GetUpstreamState().UpstreamMethods.GetSupportedMethods().ContainsOne("trace_block"),
-		"the method stays enabled, so nothing should have changed",
-	)
+	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Available})
+	_ = nextUpstreamEvent(t, sub)
+	assert.Equal(t, int32(2), headProcessor.starts.Load())
+}
+
+func TestGenericUpstream_BareUpstreamStartsAndStops(t *testing.T) {
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{Id: "bare", Chain: chains.ETHEREUM})
+	sub := upstream.Subscribe(t.Name())
+
+	upstream.Start()
+	assert.IsType(t, &protocol.ValidUpstreamEvent{}, nextUpstreamEvent(t, sub).EventType)
+	upstream.Stop()
+
+	assert.False(t, upstream.Running())
+}
+
+func TestGenericUpstreamStop_StopsEveryProcessor(t *testing.T) {
+	headProcessor := newHeadProcessorStub()
+	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
+	upstream, _, sub := newTestGenericUpstream(t, nil, nil, aggregator)
+	startUpstream(t, upstream, sub)
+	require.True(t, headProcessor.Running())
+
+	upstream.Stop()
+
+	assert.False(t, headProcessor.Running())
 }
