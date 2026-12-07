@@ -278,8 +278,8 @@ func (b *GenericUpstreamSupervisor) startUpstream(conf *config.Upstream, up Upst
 }
 
 // runUpstream subscribes, starts the upstream and forwards its events into eventsChan.
-// Subscribing before Start keeps the InitUpstreamStateEvent that Start publishes, which
-// carries the initial state including the config-defined labels. On stop it pushes a
+// Subscribing before Start keeps the ValidUpstreamEvent the upstream publishes when it is
+// admitted, which carries its state including the config-defined labels. On stop it pushes a
 // synthesized RemoveUpstreamEvent as its last event, waits until processEvents has handled
 // it and exits: that exit is the deregistration, nothing the instance publishes afterwards
 // has a subscriber. The wait matters for a replaced id: processEvents resolves the Remove
@@ -360,19 +360,6 @@ func (b *GenericUpstreamSupervisor) processEvents() {
 				if !exists {
 					chainSupervisor.Start()
 					b.subChainSupervisorManager.Publish(&AddChainSupervisorEvent{chainSupervisor})
-				}
-
-				switch event.EventType.(type) {
-				case *protocol.RemoveUpstreamEvent:
-					upstream := b.GetUpstream(event.Id)
-					if upstream != nil {
-						upstream.PartialStop()
-					}
-				case *protocol.ValidUpstreamEvent:
-					upstream := b.GetUpstream(event.Id)
-					if upstream != nil {
-						upstream.Resume()
-					}
 				}
 
 				chainSupervisor.PublishUpstreamEvent(event)

@@ -210,29 +210,22 @@ func TestEvmUpstream(
 	processorAggregator *event_processors.UpstreamProcessorAggregator,
 ) *upstreams.GenericUpstream {
 	index := "00012"
-	upState := utils.NewAtomic[protocol.UpstreamState]()
-	upState.Store(
-		protocol.DefaultUpstreamState(
+
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "id",
+		Chain:      chains.ETHEREUM,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     upConfig,
+		Index:      index,
+		State: protocol.DefaultUpstreamState(
 			upstreamMethods,
 			mapset.NewThreadUnsafeSet[protocol.Cap](),
-			"00012",
+			index,
 			nil,
 			nil,
 		),
-	)
-
-	return upstreams.NewGenericUpstreamWithParams(
-		"id",
-		chains.ETHEREUM,
-		[]connectors.ApiConnector{connector},
-		upConfig,
-		index,
-		upState,
-		processorAggregator,
-		nil,
-		nil,
-		false,
-	)
+		Processors: processorAggregator,
+	})
 }
 
 func NewEvmChainSpecific(connector connectors.ApiConnector) *evm_specific.EvmChainSpecificObject {
