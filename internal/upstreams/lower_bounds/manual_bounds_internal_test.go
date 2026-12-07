@@ -1,0 +1,32 @@
+package lower_bounds
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
+	processor := WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]ManualBound{protocol.StateBound: {Value: 5}}, nil, nil)
+	require.NotNil(t, processor)
+	// skip the 15s initial delay
+	processor.initialDelay = time.Millisecond
+	sub := processor.Subscribe("sub-1")
+	defer sub.Unsubscribe()
+	processor.Start()
+	defer processor.Stop()
+
+	select {
+	case event := <-sub.Events:
+		assert.Equal(t, protocol.StateBound, event.Type)
+		assert.Equal(t, int64(5), event.Bound)
+		assert.Equal(t, protocol.LowerBoundFixed, event.Kind)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the configured bound")
+	}
+	assert.Equal(t, int64(5), processor.PredictLowerBound(protocol.StateBound, 0))
+}

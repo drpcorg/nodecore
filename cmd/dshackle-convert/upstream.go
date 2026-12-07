@@ -494,11 +494,10 @@ func enabledGroupOf(method string, enabledGroups []string, specGroups map[string
 	return "", false
 }
 
-// convertLowerBounds carries over the fixed manual bounds. nodecore bounds are static block
-// numbers, so a bound counted back from the head has no equivalent.
-func convertLowerBounds(up *section, scope string, r *report) map[string]int64 {
+// convertLowerBounds carries over the manual bounds, fixed and head-relative.
+func convertLowerBounds(up *section, scope string, r *report) config.UpstreamLowerBounds {
 	bounds := up.sub("additional-settings").sub("manual-lower-bounds")
-	converted := make(map[string]int64)
+	converted := make(config.UpstreamLowerBounds)
 	for _, key := range bounds.keys() {
 		name := strings.ToLower(key)
 		field := "additional-settings.manual-lower-bounds." + name
@@ -508,22 +507,22 @@ func convertLowerBounds(up *section, scope string, r *report) map[string]int64 {
 		}
 		entry := bounds.sub(key)
 		kind, _ := entry.str("type")
-		switch strings.ToLower(kind) {
-		case "head":
-			dropField(bounds, key, scope, field, "head-relative bounds are not supported; nodecore bounds are static", r)
-		case "fixed":
-			value, ok := entry.integer("value")
-			switch {
-			case !ok && !entry.has("value"):
-				r.drop(scope, field, "no value")
-			case !ok: // an unusable value stays unread, for the catch-all
-			case value < 1:
-				r.drop(scope, field, "the value must be 1 or greater")
-			default:
-				converted[name] = value
-			}
-		default:
+		kind = strings.ToLower(kind)
+		if kind != string(config.FixedLowerBound) && kind != string(config.HeadLowerBound) {
 			dropField(bounds, key, scope, field, fmt.Sprintf("unknown bound kind '%s'", kind), r)
+			continue
+		}
+		value, ok := entry.integer("value")
+		switch {
+		case !ok && !entry.has("value"):
+			r.drop(scope, field, "no value")
+		case !ok: // an unusable value stays unread, for the catch-all
+		case kind == string(config.FixedLowerBound) && value < 1:
+			r.drop(scope, field, "the value must be 1 or greater")
+		case kind == string(config.HeadLowerBound) && value >= 0:
+			r.drop(scope, field, "a head bound must be negative")
+		default:
+			converted[name] = config.LowerBoundSetting{Type: config.LowerBoundKind(kind), Value: value}
 		}
 	}
 	if len(converted) == 0 {

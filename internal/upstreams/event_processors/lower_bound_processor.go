@@ -35,7 +35,7 @@ func (b *GenericLowerBoundEventProcessor) SetEmitter(emitter Emitter) {
 
 func (b *GenericLowerBoundEventProcessor) Start() {
 	b.lifecycle.Start(func(ctx context.Context) (func(), error) {
-		// subscribe first: the processor publishes configured bounds synchronously in Start
+		// subscribe before Start, so no published bound is missed
 		boundSub := b.lowerBoundProcessor.Subscribe(fmt.Sprintf("%s_lower_bounds", b.upstreamId))
 
 		b.lowerBoundProcessor.Start()

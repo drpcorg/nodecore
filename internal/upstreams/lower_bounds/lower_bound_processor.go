@@ -26,8 +26,6 @@ type GenericLowerBoundProcessor struct {
 
 	lowerBoundsDetectors []LowerBoundDetector
 	lowerBounds          *LowerBounds
-	// manualBounds are configured bounds; set once before Start and read-only afterwards
-	manualBounds map[protocol.LowerBoundType]int64
 }
 
 func NewGenericLowerBoundProcessor(
@@ -72,47 +70,58 @@ func newGenericLowerBoundProcessor(
 	}
 }
 
-// WithManualBounds pins the configured bound types: they are published once at Start,
-// their detectors are dropped, and detector output for them is discarded.
+// WithManualBounds detects the configured types with fixed and head detectors instead:
+// a detector left with no other type is dropped, one with others reports only those.
 // detected is nil when there is no detection; manual must not be empty.
 func WithManualBounds(
 	ctx context.Context,
 	upstreamId string,
-	manual map[protocol.LowerBoundType]int64,
+	manual map[protocol.LowerBoundType]ManualBound,
 	detected *GenericLowerBoundProcessor,
+	head HeadSource,
 ) *GenericLowerBoundProcessor {
 	processor := detected
 	if processor == nil {
 		processor = newGenericLowerBoundProcessor(ctx, upstreamId, 0, 15*time.Second, nil)
 	}
 
-	processor.manualBounds = manual
-	processor.lowerBoundsDetectors = lo.Filter(processor.lowerBoundsDetectors, func(detector LowerBoundDetector, _ int) bool {
-		keep := lo.ContainsBy(detector.SupportedTypes(), func(t protocol.LowerBoundType) bool {
+	detectors := make([]LowerBoundDetector, 0, len(processor.lowerBoundsDetectors)+len(manual))
+	for _, detector := range processor.lowerBoundsDetectors {
+		rest := lo.Reject(detector.SupportedTypes(), func(t protocol.LowerBoundType, _ int) bool {
 			_, configured := manual[t]
-			return t != protocol.UnknownBound && !configured
+			return configured
 		})
-		if !keep {
+		if !lo.ContainsBy(rest, func(t protocol.LowerBoundType) bool { return t != protocol.UnknownBound }) {
 			log.Info().Msgf("upstream '%s': lower bound detection of %s skipped, bounds are configured", upstreamId, detector.SupportedTypes())
+			continue
 		}
-		return keep
-	})
+		if len(rest) < len(detector.SupportedTypes()) {
+			detector = &typeFilter{LowerBoundDetector: detector, types: rest}
+		}
+		detectors = append(detectors, detector)
+	}
+	for boundType, bound := range manual {
+		switch {
+		case !bound.Head:
+			log.Info().Msgf("upstream '%s' lower bound of type %s is %d (configured)", upstreamId, boundType.String(), bound.Value)
+			detectors = append(detectors, NewFixedBoundDetector(boundType, bound.Value))
+		case head == nil:
+			log.Error().Msgf("upstream '%s': lower bound of type %s is head%d, but the upstream has no head", upstreamId, boundType.String(), bound.Value)
+		default:
+			log.Info().Msgf("upstream '%s' lower bound of type %s is head%d (configured)", upstreamId, boundType.String(), bound.Value)
+			detectors = append(detectors, NewHeadBoundDetector(boundType, bound.Value, head))
+		}
+	}
+	processor.lowerBoundsDetectors = detectors
 	return processor
 }
 
 func (b *GenericLowerBoundProcessor) PredictLowerBound(bt protocol.LowerBoundType, timeOffset int64) int64 {
-	if bound, ok := b.manualBounds[bt]; ok {
-		return bound
-	}
 	return b.lowerBounds.PredictNextBound(bt, timeOffset)
 }
 
 func (b *GenericLowerBoundProcessor) Start() {
 	b.lifecycle.Start(func(ctx context.Context) (func(), error) {
-		for boundType, bound := range b.manualBounds {
-			log.Info().Msgf("upstream '%s' lower bound of type %s is %d (configured)", b.upstreamId, boundType.String(), bound)
-			b.subManager.Publish(protocol.NewLowerBoundDataNow(bound, boundType))
-		}
 		// lo.FanIn over zero channels yields a closed channel, the select below would spin on it
 		if len(b.lowerBoundsDetectors) == 0 {
 			return nil, nil
@@ -131,7 +140,12 @@ func (b *GenericLowerBoundProcessor) Start() {
 					return
 				case lowerBound, ok := <-lowerBoundChan:
 					if ok {
-						log.Info().Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
+						// configured bounds repeat every 10s; WithManualBounds logs them once
+						event := log.Info()
+						if lowerBound.Kind != protocol.LowerBoundDetected {
+							event = log.Debug()
+						}
+						event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
 						b.subManager.Publish(lowerBound)
 					}
 				}
@@ -201,9 +215,6 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	}
 
 	for _, data := range bounds {
-		if _, configured := b.manualBounds[data.Type]; configured {
-			continue
-		}
 		var bound int64
 		lastBound, ok := b.lowerBounds.GetLastBound(data.Type)
 		if !ok {

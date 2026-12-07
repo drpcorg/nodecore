@@ -41,8 +41,8 @@ func (lb *LowerBounds) UpdateBound(newBound protocol.LowerBoundData) {
 	}
 
 	switch {
-	case newBound.Bound == 1:
-		lb.resetBound(coeffs, newBound, 0.0, 1.0)
+	case isFlat(newBound):
+		lb.resetBound(coeffs, newBound, 0.0, float64(newBound.Bound))
 
 	case newBound.Bound < lastBound.Bound || newBound.Bound-lastBound.Bound >= 100000:
 		lb.resetBound(coeffs, newBound, lb.averageSpeed, lb.calculateB(newBound))
@@ -61,13 +61,18 @@ func (lb *LowerBounds) initBound(newBound protocol.LowerBoundData) {
 	coeffs := NewLowerBoundCoeffs()
 	coeffs.addBound(newBound)
 
-	if newBound.Bound == 1 {
-		coeffs.updateCoeffs(0.0, 1.0)
+	if isFlat(newBound) {
+		coeffs.updateCoeffs(0.0, float64(newBound.Bound))
 	} else {
 		coeffs.updateCoeffs(lb.averageSpeed, lb.calculateB(newBound))
 	}
 
 	lb.lowerBounds.Store(newBound.Type, coeffs)
+}
+
+// isFlat bounds never move: the archive bound 1 and configured fixed bounds.
+func isFlat(bound protocol.LowerBoundData) bool {
+	return bound.Bound == 1 || bound.Kind == protocol.LowerBoundFixed
 }
 
 func (lb *LowerBounds) resetBound(
