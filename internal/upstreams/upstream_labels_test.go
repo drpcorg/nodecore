@@ -70,7 +70,7 @@ func TestDetectorLabelOverwritesManualLabel(t *testing.T) {
 	assert.Equal(t, "true", seededValue, "guard: the manual seed must be in place before the detector event is applied")
 
 	event := &protocol.LabelsUpstreamStateEvent{Labels: lo.T2("archive", "false")}
-	nextState := event.ProcessEvent(upstream.GetUpstreamState())
+	nextState := labelsChanged(upstream.GetUpstreamState(), event).state
 
 	value, ok := nextState.Labels.GetLabel("archive")
 	require.True(t, ok)

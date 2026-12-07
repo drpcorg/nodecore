@@ -109,7 +109,9 @@ func TestNewGenericUpstreamStateCarriesItsKey(t *testing.T) {
 
 	state := upstream.GetUpstreamState()
 
-	assert.Equal(t, upstreamKey(upstream.upConfig, chains.ETHEREUM), state.UpstreamKey)
+	// the helper builds upstream "u1" on ethereum without connectors, and nothing else of
+	// its config goes into the key
+	assert.Equal(t, upstreamKey(&config.Upstream{Id: "u1"}, chains.ETHEREUM), state.UpstreamKey)
 	assert.Regexp(t, regexp.MustCompile(`^u1-[0-9a-f]{12}$`), state.UpstreamKey)
 	assert.Equal(t, "0000c", state.UpstreamIndex)
 }

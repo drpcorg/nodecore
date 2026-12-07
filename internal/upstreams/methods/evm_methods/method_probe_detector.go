@@ -48,10 +48,10 @@ type MethodProbeDetector struct {
 	// only the three and silently restore whatever the five had established.
 	//
 	// knownMu guards it because this detector outlives a single processor run. Rounds within
-	// one run cannot overlap, but the instance is reused across PartialStop()/Resume(), and
-	// GenericLifecycle.Stop() only cancels the context without waiting for the round in
-	// flight - cancelling aborts the probe calls, yet the merge below still runs - while
-	// Start() spawns the next round immediately. Two goroutines writing a plain map is a
+	// one run cannot overlap, but the instance is reused across stops and starts of its
+	// processor, and GenericLifecycle.Stop() only cancels the context without waiting for
+	// the round in flight - cancelling aborts the probe calls, yet the merge below still
+	// runs - while Start() spawns the next round immediately. Two goroutines writing a plain map is a
 	// fatal throw rather than a recoverable panic, so the lock is worth its cost of once
 	// per round.
 	knownMu sync.Mutex

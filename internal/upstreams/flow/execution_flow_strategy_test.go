@@ -82,7 +82,11 @@ func TestCreateStrategyHonorsGroupLabelRestriction(t *testing.T) {
 	for id, labels := range map[string][]string{"archive-up": {"archive"}, "full-up": {"full"}, "plain-up": nil} {
 		test_utils.PublishEvent(chSup, id, protocol.Available, mapset.NewThreadUnsafeSet(protocol.WsCap))
 		upSupervisor.On("GetUpstream", id).Return(
-			upstreams.NewGenericUpstreamWithParams(id, chains.ETHEREUM, nil, &config.Upstream{Id: id, GroupLabels: labels}, "", nil, nil, nil, nil, false),
+			upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+				Id:     id,
+				Chain:  chains.ETHEREUM,
+				Config: &config.Upstream{Id: id, GroupLabels: labels},
+			}),
 		)
 	}
 	registry := rating.NewRatingRegistry(upSupervisor, nil, &config.ScorePolicyConfig{
@@ -133,7 +137,11 @@ func newLabelBalancedExec(t *testing.T, balancingStrategy config.BalancingStrate
 	for id, labels := range map[string][]string{"full-up": {"full"}, "archive-up": {"archive"}, "plain-up": nil} {
 		test_utils.PublishEvent(chSup, id, protocol.Available, mapset.NewThreadUnsafeSet(protocol.WsCap))
 		upSupervisor.On("GetUpstream", id).Return(
-			upstreams.NewGenericUpstreamWithParams(id, chains.ETHEREUM, nil, &config.Upstream{Id: id, GroupLabels: labels}, "", nil, nil, nil, nil, false),
+			upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+				Id:     id,
+				Chain:  chains.ETHEREUM,
+				Config: &config.Upstream{Id: id, GroupLabels: labels},
+			}),
 		)
 	}
 	registry := rating.NewRatingRegistry(upSupervisor, nil, &config.ScorePolicyConfig{
