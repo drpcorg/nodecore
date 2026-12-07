@@ -17,20 +17,6 @@ type LowerBoundProcessor interface {
 	PredictLowerBound(boundType protocol.LowerBoundType, timeOffset int64) int64
 }
 
-// headBoundsInterval is how often head-relative bounds are recomputed from the head.
-const headBoundsInterval = 10 * time.Second
-
-// ManualBound is a configured bound: Value itself, or head + Value (Value < 0) when Head is set.
-type ManualBound struct {
-	Value int64
-	Head  bool
-}
-
-// HeadSource is the upstream's head; a zero height means it is not known yet.
-type HeadSource interface {
-	GetCurrentBlock() protocol.Block
-}
-
 type GenericLowerBoundProcessor struct {
 	upstreamId   string
 	initialDelay time.Duration
@@ -40,10 +26,6 @@ type GenericLowerBoundProcessor struct {
 
 	lowerBoundsDetectors []LowerBoundDetector
 	lowerBounds          *LowerBounds
-	// manualBounds are configured bounds; set once before Start and read-only afterwards
-	manualBounds map[protocol.LowerBoundType]ManualBound
-	head         HeadSource
-	headInterval time.Duration
 }
 
 func NewGenericLowerBoundProcessor(
@@ -88,10 +70,9 @@ func newGenericLowerBoundProcessor(
 	}
 }
 
-// WithManualBounds pins the configured bound types: fixed ones are published once at Start,
-// head ones as head + Value every headBoundsInterval. Their detectors are dropped, and
-// detector output for them is discarded. detected is nil when there is no detection;
-// manual must not be empty; head is required only for head bounds.
+// WithManualBounds detects the configured types with fixed and head detectors instead:
+// a detector left with no other type is dropped, one with others reports only those.
+// detected is nil when there is no detection; manual must not be empty.
 func WithManualBounds(
 	ctx context.Context,
 	upstreamId string,
@@ -104,78 +85,43 @@ func WithManualBounds(
 		processor = newGenericLowerBoundProcessor(ctx, upstreamId, 0, 15*time.Second, nil)
 	}
 
-	processor.manualBounds = manual
-	processor.head = head
-	processor.headInterval = headBoundsInterval
-	processor.lowerBoundsDetectors = lo.Filter(processor.lowerBoundsDetectors, func(detector LowerBoundDetector, _ int) bool {
-		keep := lo.ContainsBy(detector.SupportedTypes(), func(t protocol.LowerBoundType) bool {
+	detectors := make([]LowerBoundDetector, 0, len(processor.lowerBoundsDetectors)+len(manual))
+	for _, detector := range processor.lowerBoundsDetectors {
+		rest := lo.Reject(detector.SupportedTypes(), func(t protocol.LowerBoundType, _ int) bool {
 			_, configured := manual[t]
-			return t != protocol.UnknownBound && !configured
+			return configured
 		})
-		if !keep {
+		if !lo.ContainsBy(rest, func(t protocol.LowerBoundType) bool { return t != protocol.UnknownBound }) {
 			log.Info().Msgf("upstream '%s': lower bound detection of %s skipped, bounds are configured", upstreamId, detector.SupportedTypes())
+			continue
 		}
-		return keep
-	})
+		if len(rest) < len(detector.SupportedTypes()) {
+			detector = &typeFilter{LowerBoundDetector: detector, types: rest}
+		}
+		detectors = append(detectors, detector)
+	}
+	for boundType, bound := range manual {
+		switch {
+		case !bound.Head:
+			log.Info().Msgf("upstream '%s' lower bound of type %s is %d (configured)", upstreamId, boundType.String(), bound.Value)
+			detectors = append(detectors, NewFixedBoundDetector(boundType, bound.Value))
+		case head == nil:
+			log.Error().Msgf("upstream '%s': lower bound of type %s is head%d, but the upstream has no head", upstreamId, boundType.String(), bound.Value)
+		default:
+			log.Info().Msgf("upstream '%s' lower bound of type %s is head%d (configured)", upstreamId, boundType.String(), bound.Value)
+			detectors = append(detectors, NewHeadBoundDetector(boundType, bound.Value, head))
+		}
+	}
+	processor.lowerBoundsDetectors = detectors
 	return processor
 }
 
-// WithHeadInterval overrides how often head bounds are recomputed; for tests.
-func (b *GenericLowerBoundProcessor) WithHeadInterval(interval time.Duration) *GenericLowerBoundProcessor {
-	b.headInterval = interval
-	return b
-}
-
 func (b *GenericLowerBoundProcessor) PredictLowerBound(bt protocol.LowerBoundType, timeOffset int64) int64 {
-	bound, ok := b.manualBounds[bt]
-	if ok && !bound.Head {
-		return bound.Value
-	}
-	// head bounds feed lowerBounds like detected ones, so the prediction follows the head
-	predicted := b.lowerBounds.PredictNextBound(bt, timeOffset)
-	if ok {
-		// the live head is fresher than the last published head bound
-		predicted = max(predicted, b.headBound(bt, bound.Value))
-	}
-	return predicted
-}
-
-// headBound is head + offset clamped to 1, or 0 while the head is unknown.
-func (b *GenericLowerBoundProcessor) headBound(bt protocol.LowerBoundType, offset int64) int64 {
-	if b.head == nil {
-		return 0
-	}
-	block := b.head.GetCurrentBlock()
-	height := block.Height
-	if bt == protocol.SlotBound {
-		height = block.Slot
-	}
-	if height == 0 {
-		return 0
-	}
-	// a window wider than the chain covers it all
-	return max(int64(height)+offset, 1)
+	return b.lowerBounds.PredictNextBound(bt, timeOffset)
 }
 
 func (b *GenericLowerBoundProcessor) Start() {
 	b.lifecycle.Start(func(ctx context.Context) (func(), error) {
-		headBounds := make(map[protocol.LowerBoundType]int64)
-		for boundType, bound := range b.manualBounds {
-			if bound.Head {
-				log.Info().Msgf("upstream '%s' lower bound of type %s is head%d (configured)", b.upstreamId, boundType.String(), bound.Value)
-				headBounds[boundType] = bound.Value
-				continue
-			}
-			log.Info().Msgf("upstream '%s' lower bound of type %s is %d (configured)", b.upstreamId, boundType.String(), bound.Value)
-			b.subManager.Publish(protocol.NewLowerBoundDataNow(bound.Value, boundType))
-		}
-		if len(headBounds) > 0 {
-			if b.head == nil {
-				log.Error().Msgf("upstream '%s': head lower bounds %v are configured, but there is no head", b.upstreamId, lo.Keys(headBounds))
-			} else {
-				go b.publishHeadBounds(ctx, headBounds)
-			}
-		}
 		// lo.FanIn over zero channels yields a closed channel, the select below would spin on it
 		if len(b.lowerBoundsDetectors) == 0 {
 			return nil, nil
@@ -194,7 +140,12 @@ func (b *GenericLowerBoundProcessor) Start() {
 					return
 				case lowerBound, ok := <-lowerBoundChan:
 					if ok {
-						log.Info().Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
+						// configured bounds repeat every 10s; WithManualBounds logs them once
+						event := log.Info()
+						if lowerBound.Kind != protocol.LowerBoundDetected {
+							event = log.Debug()
+						}
+						event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
 						b.subManager.Publish(lowerBound)
 					}
 				}
@@ -264,9 +215,6 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	}
 
 	for _, data := range bounds {
-		if _, configured := b.manualBounds[data.Type]; configured {
-			continue
-		}
 		var bound int64
 		lastBound, ok := b.lowerBounds.GetLastBound(data.Type)
 		if !ok {
@@ -277,37 +225,6 @@ func (b *GenericLowerBoundProcessor) processBounds(
 
 		if data.Bound >= bound || data.Bound == 1 {
 			b.publishBound(data, boundsChan)
-		}
-	}
-}
-
-// publishHeadBounds publishes head + offset per type: every second until the head is known,
-// then every headInterval. Like detected bounds, a value below the last one is dropped.
-func (b *GenericLowerBoundProcessor) publishHeadBounds(ctx context.Context, offsets map[protocol.LowerBoundType]int64) {
-	// lowerBounds keeps one bound per second, so the last published one is tracked here
-	published := make(map[protocol.LowerBoundType]int64, len(offsets))
-	wait := time.Duration(0)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		wait = min(time.Second, b.headInterval)
-		for boundType, offset := range offsets {
-			bound := b.headBound(boundType, offset)
-			if bound == 0 {
-				continue
-			}
-			wait = b.headInterval
-			if bound < published[boundType] {
-				continue
-			}
-			published[boundType] = bound
-			data := protocol.NewLowerBoundDataNow(bound, boundType)
-			b.lowerBounds.UpdateBound(data)
-			log.Debug().Msgf("upstream '%s' lower bound of type %s is %d (head%d)", b.upstreamId, boundType.String(), bound, offset)
-			b.subManager.Publish(data)
 		}
 	}
 }

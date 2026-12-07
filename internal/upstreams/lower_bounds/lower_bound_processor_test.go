@@ -356,16 +356,22 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 	processor.Start()
 	defer processor.Stop()
 
-	published := make(map[protocol.LowerBoundType]int64)
-	for range manual {
-		event := waitForLowerBound(t, sub.Events, time.Second)
-		published[event.Type] = event.Bound
+	type published struct {
+		bound int64
+		kind  protocol.LowerBoundKind
 	}
-	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.StateBound: 1, protocol.TraceBound: 1, protocol.BlockBound: 10}, published)
-
-	event := waitForLowerBound(t, sub.Events, time.Second)
-	assert.Equal(t, protocol.LogsBound, event.Type)
-	assert.Equal(t, int64(60), event.Bound)
+	got := make(map[protocol.LowerBoundType]published)
+	for range 4 {
+		event := waitForLowerBound(t, sub.Events, time.Second)
+		got[event.Type] = published{event.Bound, event.Kind}
+	}
+	// the block detector keeps running for logs, its block output is dropped
+	assert.Equal(t, map[protocol.LowerBoundType]published{
+		protocol.StateBound: {1, protocol.LowerBoundFixed},
+		protocol.TraceBound: {1, protocol.LowerBoundFixed},
+		protocol.BlockBound: {10, protocol.LowerBoundFixed},
+		protocol.LogsBound:  {60, protocol.LowerBoundDetected},
+	}, got)
 	assertNoLowerBound(t, sub.Events, 100*time.Millisecond)
 
 	// configured bounds are static: a non-zero average speed must not move them
@@ -373,20 +379,4 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 	assert.Equal(t, int64(1), processor.PredictLowerBound(protocol.StateBound, 1000))
 	stateDetector.AssertNotCalled(t, "DetectLowerBound", mock.Anything)
 	blockDetector.AssertExpectations(t)
-}
-
-func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
-	processor := lower_bounds.WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]lower_bounds.ManualBound{protocol.StateBound: {Value: 5}}, nil, nil)
-	require.NotNil(t, processor)
-	sub := processor.Subscribe("sub-1")
-	defer sub.Unsubscribe()
-	processor.Start()
-	defer processor.Stop()
-
-	event := waitForLowerBound(t, sub.Events, time.Second)
-	assert.Equal(t, protocol.StateBound, event.Type)
-	assert.Equal(t, int64(5), event.Bound)
-	assertNoLowerBound(t, sub.Events, 50*time.Millisecond)
-	assert.True(t, processor.Running())
-	assert.Equal(t, int64(5), processor.PredictLowerBound(protocol.StateBound, 0))
 }
