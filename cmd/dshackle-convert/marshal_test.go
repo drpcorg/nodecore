@@ -65,7 +65,7 @@ func TestMarshalConfigKeepsWhatIsSet(t *testing.T) {
 				}},
 				Options:     &chains.Options{ValidationInterval: 45 * time.Second, DisableChainValidation: new(true), ValidatePeers: new(false)},
 				Methods:     &config.MethodsConfig{EnableMethods: []string{"trace"}},
-				LowerBounds: config.UpstreamLowerBounds{"state": 100},
+				LowerBounds: config.UpstreamLowerBounds{"state": config.FixedBound(100), "block": config.HeadBound(-10064)},
 			}},
 		},
 	}
@@ -85,6 +85,10 @@ func TestMarshalConfigKeepsWhatIsSet(t *testing.T) {
 	assert.Equal(t, secret, up.Connectors[0].Headers["Authorization"])
 	assert.Equal(t, "1.10", up.Labels["version"])
 	assert.Equal(t, 45*time.Second, up.Options.ValidationInterval)
-	assert.Equal(t, int64(100), up.LowerBounds["state"])
+	// a fixed bound stays a plain integer, which older nodecores read
+	assert.Contains(t, text, "\n        state: 100\n")
+	assert.Contains(t, text, "\n        block:\n          type: head\n          value: -10064\n")
+	assert.Equal(t, config.FixedBound(100), up.LowerBounds["state"])
+	assert.Equal(t, config.HeadBound(-10064), up.LowerBounds["block"])
 	assert.Equal(t, int64(10), parsed.UpstreamConfig.ChainDefaults["ethereum"].Options.MinPeers)
 }

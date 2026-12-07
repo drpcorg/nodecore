@@ -240,6 +240,7 @@ func createLowerBoundsProcessor(
 	ctx context.Context,
 	chainSpecific chains_specific.ChainSpecific,
 	conf *config.Upstream,
+	head lower_bounds.HeadSource,
 ) lower_bounds.LowerBoundProcessor {
 	var detected lower_bounds.LowerBoundProcessor
 	if !*conf.Options.DisableLowerBoundsDetection {
@@ -254,20 +255,20 @@ func createLowerBoundsProcessor(
 	if detected != nil && !ok {
 		log.Panic().Msgf("upstream '%s': lower-bounds needs a *GenericLowerBoundProcessor, got %T", conf.Id, detected)
 	}
-	return lower_bounds.WithManualBounds(ctx, conf.Id, manual, generic)
+	return lower_bounds.WithManualBounds(ctx, conf.Id, manual, generic, head)
 }
 
-func manualLowerBounds(bounds config.UpstreamLowerBounds) map[protocol.LowerBoundType]int64 {
+func manualLowerBounds(bounds config.UpstreamLowerBounds) map[protocol.LowerBoundType]lower_bounds.ManualBound {
 	if len(bounds) == 0 {
 		return nil
 	}
-	manual := make(map[protocol.LowerBoundType]int64, len(bounds))
+	manual := make(map[protocol.LowerBoundType]lower_bounds.ManualBound, len(bounds))
 	for name, bound := range bounds {
 		boundType, ok := protocol.ParseLowerBoundType(name)
 		if !ok {
 			log.Panic().Msgf("unknown lower bound type '%s'", name)
 		}
-		manual[boundType] = bound
+		manual[boundType] = lower_bounds.ManualBound{Value: bound.Value, Head: bound.Type == config.HeadLowerBound}
 	}
 	return manual
 }

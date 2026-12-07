@@ -163,8 +163,63 @@ const hasGrpcLabel = "has_grpc"
 var LowerBoundTypeNames = []string{"slot", "state", "receipts", "tx", "block", "logs", "trace", "proof", "epoch", "blob"}
 
 // UpstreamLowerBounds maps a bound type name to a manually configured lower bound.
-// A configured type is published as is and never detected.
-type UpstreamLowerBounds map[string]int64
+// A configured type is never detected.
+type UpstreamLowerBounds map[string]LowerBoundSetting
+
+// LowerBoundKind is how a configured bound is computed.
+type LowerBoundKind string
+
+const (
+	// FixedLowerBound is a block number, published once.
+	FixedLowerBound LowerBoundKind = "fixed"
+	// HeadLowerBound is head + value (value < 0), republished as the head moves.
+	HeadLowerBound LowerBoundKind = "head"
+)
+
+// LowerBoundSetting is one configured bound. A plain integer is a fixed bound;
+// a mapping takes dshackle's form, {type: fixed|head, value: N}.
+type LowerBoundSetting struct {
+	Type  LowerBoundKind `yaml:"type"`
+	Value int64          `yaml:"value"`
+}
+
+// FixedBound and HeadBound build settings of each kind.
+func FixedBound(value int64) LowerBoundSetting {
+	return LowerBoundSetting{Type: FixedLowerBound, Value: value}
+}
+
+func HeadBound(value int64) LowerBoundSetting {
+	return LowerBoundSetting{Type: HeadLowerBound, Value: value}
+}
+
+func (s *LowerBoundSetting) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		var value int64
+		if err := node.Decode(&value); err != nil {
+			return err
+		}
+		*s = FixedBound(value)
+		return nil
+	}
+	type plain LowerBoundSetting
+	var decoded plain
+	if err := node.Decode(&decoded); err != nil {
+		return err
+	}
+	// dshackle configs spell the kind in either case (FIXED, head)
+	decoded.Type = LowerBoundKind(strings.ToLower(string(decoded.Type)))
+	*s = LowerBoundSetting(decoded)
+	return nil
+}
+
+// MarshalYAML writes a fixed bound as a plain integer, the form older nodecores read.
+func (s LowerBoundSetting) MarshalYAML() (any, error) {
+	if s.Type == FixedLowerBound {
+		return s.Value, nil
+	}
+	type plain LowerBoundSetting
+	return plain(s), nil
+}
 
 // UpstreamLabels is a manual upstream label map. Label values are strings, but any
 // YAML scalar is accepted and stored as its literal text, so `archive: false` and
@@ -800,8 +855,18 @@ func (u *Upstream) validateLowerBounds() error {
 		if !slices.Contains(LowerBoundTypeNames, key) {
 			return fmt.Errorf("lower-bounds: unknown bound type '%s', allowed: %s", key, strings.Join(LowerBoundTypeNames, ", "))
 		}
-		if value := u.LowerBounds[key]; value < 1 {
-			return fmt.Errorf("lower-bounds: bound '%s' must be >= 1, got %d", key, value)
+		setting := u.LowerBounds[key]
+		switch setting.Type {
+		case FixedLowerBound:
+			if setting.Value < 1 {
+				return fmt.Errorf("lower-bounds: bound '%s' must be >= 1, got %d", key, setting.Value)
+			}
+		case HeadLowerBound:
+			if setting.Value >= 0 {
+				return fmt.Errorf("lower-bounds: head bound '%s' must be negative, got %d", key, setting.Value)
+			}
+		default:
+			return fmt.Errorf("lower-bounds: bound '%s' has unknown type '%s', allowed: fixed, head", key, setting.Type)
 		}
 	}
 	return nil

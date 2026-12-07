@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/compatible_clients"
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/event_processors"
+	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/internal/upstreams/methods"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	specs "github.com/drpcorg/public/pkg/methods"
@@ -76,8 +77,13 @@ func CreateLowerBoundsEventProcessor(
 	ctx context.Context,
 	conf *config.Upstream,
 	chainSpecific chains_specific.ChainSpecific,
+	headProcessor blocks.HeadProcessor,
 ) event_processors.UpstreamStateEventProcessor {
-	lowerBoundProcessor := createLowerBoundsProcessor(ctx, chainSpecific, conf)
+	var head lower_bounds.HeadSource
+	if headProcessor != nil {
+		head = headProcessor
+	}
+	lowerBoundProcessor := createLowerBoundsProcessor(ctx, chainSpecific, conf, head)
 	if lowerBoundProcessor == nil {
 		return nil
 	}
