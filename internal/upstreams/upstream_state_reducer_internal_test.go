@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -250,25 +252,37 @@ func TestReducerTableHandlesEveryStateEvent(t *testing.T) {
 	}
 }
 
-// stateEventTypesDeclaredInProtocol reads the source of the state events and returns the
-// sorted names of the types that are one: those with the upstreamStateEvent marker method.
+// stateEventTypesDeclaredInProtocol reads the source of package protocol and returns the
+// sorted names of the types that are a state event: those with the upstreamStateEvent
+// marker method. The marker is unexported, so no other package can declare one, but any
+// file of the package can.
 func stateEventTypesDeclaredInProtocol(t *testing.T) []string {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "../protocol/upstream_state_events.go", nil, 0)
+	const protocolDir = "../protocol"
+	entries, err := os.ReadDir(protocolDir)
 	require.NoError(t, err)
 
 	var names []string
-	for _, decl := range file.Decls {
-		method, ok := decl.(*ast.FuncDecl)
-		if !ok || method.Recv == nil || method.Name.Name != "upstreamStateEvent" {
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
-		receiver := method.Recv.List[0].Type
-		if pointer, ok := receiver.(*ast.StarExpr); ok {
-			receiver = pointer.X
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(protocolDir, entry.Name()), nil, 0)
+		require.NoError(t, err)
+
+		for _, decl := range file.Decls {
+			method, ok := decl.(*ast.FuncDecl)
+			if !ok || method.Recv == nil || method.Name.Name != "upstreamStateEvent" {
+				continue
+			}
+			receiver := method.Recv.List[0].Type
+			if pointer, ok := receiver.(*ast.StarExpr); ok {
+				receiver = pointer.X
+			}
+			names = append(names, receiver.(*ast.Ident).Name)
 		}
-		names = append(names, receiver.(*ast.Ident).Name)
 	}
+	require.NotEmpty(t, names, "no state event found: has package protocol moved?")
 	slices.Sort(names)
 	return names
 }

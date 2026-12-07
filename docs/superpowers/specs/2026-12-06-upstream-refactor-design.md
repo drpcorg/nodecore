@@ -402,6 +402,10 @@ The loop:
 5. If `next.changed`, store `next.state`.
 6. If `next.publish` is not nil, publish it to subscribers.
 
+Once the context is cancelled the loop acts on nothing more: it checks the context before the
+first step and again after reading an event, because a `select` with the cancelled context and a
+queued event both ready picks at random.
+
 Processors are driven in step 3, before the publish of step 6. The loop handles one event to the
 end before it reads the next, so whatever just-started processors emit waits in the channel:
 subscribers see "admitted" before the first state update and "removed" after the last one.
@@ -423,8 +427,11 @@ path it uses for an upstream that recovers later.
 
 The teardown cancels the upstream's construction context, stops every processor that has a requirement
 and stops the connectors. It runs on the goroutine that calls `Stop`, so it can overlap with the
-loop for a moment. That is safe: the context is cancelled first, and a processor refuses to start
-on a cancelled context.
+loop for a moment. The context is cancelled first, and two things then keep the loop from
+starting a processor again: it acts on no event once the context is cancelled, and the
+processors `NewGenericUpstream` builds are on that same context, so they refuse to start.
+Processors handed to `NewGenericUpstreamWithParams` are built elsewhere and have only the first
+guard.
 
 `Resume()` and `PartialStop()` are removed from the `Upstream` interface and from
 `GenericUpstream`. The upstream supervisor's `switch` that called them is deleted; it only

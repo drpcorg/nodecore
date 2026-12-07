@@ -64,16 +64,30 @@ func (p *upstreamStatePipeline) emit(event protocol.AbstractUpstreamStateEvent) 
 // drives the processors before it publishes: whatever just-started processors emit waits in
 // the channel, so subscribers see "admitted" before the first state update and "removed"
 // after the last one.
+//
+// Once the context is cancelled the loop acts on nothing more, so it starts no processor
+// after the upstream's teardown has stopped them.
 func (p *upstreamStatePipeline) run(ctx context.Context) {
+	defer func() {
+		log.Info().Msgf("stopping upstream '%s' event processing", p.upstreamId)
+	}()
+	if ctx.Err() != nil {
+		return
+	}
+
 	held := p.reducer.conditions()
 	runProcessors(p.aggregator, p.requirements, held)
 
 	for {
 		select {
 		case <-ctx.Done():
-			log.Info().Msgf("stopping upstream '%s' event processing", p.upstreamId)
 			return
 		case event := <-p.events:
+			// with both cases ready select picks at random, so an event can be read after
+			// the cancellation
+			if ctx.Err() != nil {
+				return
+			}
 			next := p.reducer.apply(p.current.Load(), event)
 
 			if now := p.reducer.conditions(); now != held {

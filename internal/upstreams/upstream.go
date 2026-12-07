@@ -197,8 +197,11 @@ func (u *GenericUpstream) Start() {
 	u.upstreamCtx.mainLifecycle.Start(func(ctx context.Context) (func(), error) {
 		u.startConnectors(ctx)
 		// release runs on the goroutine that calls Stop, so it can overlap with the state
-		// loop for a moment. That is safe: the context is cancelled first, and a processor
-		// refuses to start on a cancelled context.
+		// loop for a moment. The context is cancelled first, and two things then keep the
+		// loop from starting a processor again: it acts on no event once the context is
+		// cancelled, and the processors NewGenericUpstream builds are on that same context,
+		// so they refuse to start. Processors handed to NewGenericUpstreamWithParams are
+		// built elsewhere and have only the first guard.
 		release := func() {
 			u.upstreamCtx.cancelFunc()
 			u.state.stopProcessors()

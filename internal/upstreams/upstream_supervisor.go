@@ -271,8 +271,8 @@ func (b *GenericUpstreamSupervisor) startUpstream(conf *config.Upstream, up Upst
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
-	// Stored before Start so an event emitted during Start never reaches processEvents
-	// before GetUpstream can resolve it.
+	// Stored before Start: the chain supervisor resolves an upstream by id when it sends it
+	// a head-lag update, and it must find the instance whose events it is processing.
 	b.upstreams.Store(up.GetId(), running)
 	go b.runUpstream(running)
 }
@@ -282,9 +282,11 @@ func (b *GenericUpstreamSupervisor) startUpstream(conf *config.Upstream, up Upst
 // admitted, which carries its state including the config-defined labels. On stop it pushes a
 // synthesized RemoveUpstreamEvent as its last event, waits until processEvents has handled
 // it and exits: that exit is the deregistration, nothing the instance publishes afterwards
-// has a subscriber. The wait matters for a replaced id: processEvents resolves the Remove
-// against the upstream map when it dequeues it, so the replacement must not be stored
-// under the same id before then.
+// has a subscriber. The wait matters for a replaced id: the chain supervisor keeps its
+// per-upstream state by id and resolves the upstream by id when it sends a head-lag update,
+// so it must be handed everything of the old instance, the Remove last, before the
+// replacement is stored under the same id. Otherwise a lag computed from the old instance's
+// head could be sent to the new one.
 func (b *GenericUpstreamSupervisor) runUpstream(running *runningUpstream) {
 	defer close(running.done)
 	up := running.upstream

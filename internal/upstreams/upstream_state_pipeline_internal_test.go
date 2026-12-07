@@ -113,6 +113,40 @@ func TestPipelineStoresWhileOutAndPublishesOnReturn(t *testing.T) {
 	assert.Equal(t, protocol.Unavailable, validEvent.State.Status)
 }
 
+func TestPipelineStartsNothingOnACancelledContext(t *testing.T) {
+	aggregator, stubs := newStubAggregator()
+	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), newTestReducer(t), aggregator, newProcessorRequirements(true))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	pipeline.run(ctx)
+
+	assert.Empty(t, runningProcessors(stubs))
+}
+
+func TestPipelineActsOnNoEventOnceTheContextIsCancelled(t *testing.T) {
+	// a select with the cancelled context and a queued event both ready picks at random,
+	// so one round proves little: without the guard about half of them act on the event
+	for range 30 {
+		ctx, cancel := context.WithCancel(context.Background())
+		reducer := &upstreamStateReducer{upstreamId: "id", handlers: []eventHandler{
+			on(func(state protocol.UpstreamState, _ *protocol.HeadUpstreamStateEvent) stateChange {
+				cancel()
+				return stateUnchanged(state)
+			}),
+		}}
+		aggregator, stubs := newStubAggregator()
+		pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(true))
+		pipeline.emit(&protocol.HeadUpstreamStateEvent{})
+		pipeline.emit(&protocol.ValidUpstreamStateEvent{})
+
+		pipeline.run(ctx)
+
+		require.False(t, reducer.admitted, "the verdict queued behind the cancellation must not be acted on")
+		require.Equal(t, []event_processors.EventProcessorType{event_processors.SettingsValidatorProcessorType}, runningProcessors(stubs))
+	}
+}
+
 func TestPipelinePausesTheHeadOnASyncingVerdict(t *testing.T) {
 	pipeline, stubs, sub := startTestPipeline(t, newTestReducer(t), true)
 	head := stubs[event_processors.HeadEventProcessorType]
