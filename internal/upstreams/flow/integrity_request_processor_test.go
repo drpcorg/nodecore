@@ -3,7 +3,6 @@ package flow_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/drpcorg/nodecore/internal/protocol"
@@ -132,10 +131,13 @@ func TestIntegrityRequestProcessorRetryHonorsSelectors(t *testing.T) {
 	methodsMock.On("HasMethod", mock.Anything).Return(true)
 	chainSupervisor := upstreams.NewGenericChainSupervisor(context.Background(), chains.ARBITRUM, fork_choice.NewHeightForkChoice, nil, false, nil)
 	go chainSupervisor.Start()
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("stale-archive", protocol.Available, protocol.NewBlockWithHeight(5), methodsMock))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("high-archive", protocol.Available, protocol.NewBlockWithHeight(108), methodsMock))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("high-full", protocol.Available, protocol.NewBlockWithHeight(150), methodsMock))
-	time.Sleep(10 * time.Millisecond)
+	publishEventsWithHeads(
+		t,
+		chainSupervisor,
+		test_utils.CreateEvent("stale-archive", protocol.Available, protocol.NewBlockWithHeight(5), methodsMock),
+		test_utils.CreateEvent("high-archive", protocol.Available, protocol.NewBlockWithHeight(108), methodsMock),
+		test_utils.CreateEvent("high-full", protocol.Available, protocol.NewBlockWithHeight(150), methodsMock),
+	)
 
 	request, _ := protocol.NewInternalUpstreamJsonRpcRequest(specs.EthBlockNumber, nil, chains.ARBITRUM)
 	request.AppendSelectors(protocol.RequestGroupLabelSelector{Labels: []string{"archive"}})
