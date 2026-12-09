@@ -26,59 +26,59 @@ func TestMapConfigOverrides(t *testing.T) {
 	tests := []struct {
 		name      string
 		overrides *dshackle.ConfigOverrides
-		expected  flow.ConfigOverrides
+		expected  protocol.ConfigOverrides
 	}{
-		{name: "nil message", overrides: nil, expected: flow.ConfigOverrides{}},
-		{name: "empty message", overrides: &dshackle.ConfigOverrides{}, expected: flow.ConfigOverrides{}},
+		{name: "nil message", overrides: nil, expected: protocol.ConfigOverrides{}},
+		{name: "empty message", overrides: &dshackle.ConfigOverrides{}, expected: protocol.ConfigOverrides{}},
 		{
 			name:      "base",
 			overrides: &dshackle.ConfigOverrides{BalancingStrategy: dshackle.BalancingStrategy_BALANCING_STRATEGY_BASE},
-			expected:  flow.ConfigOverrides{BalancingStrategy: config.BaseBalancingStrategy},
+			expected:  protocol.ConfigOverrides{BalancingStrategy: config.BaseBalancingStrategy},
 		},
 		{
 			name:      "rating",
 			overrides: &dshackle.ConfigOverrides{BalancingStrategy: dshackle.BalancingStrategy_BALANCING_STRATEGY_RATING},
-			expected:  flow.ConfigOverrides{BalancingStrategy: config.RatingBalancingStrategy},
+			expected:  protocol.ConfigOverrides{BalancingStrategy: config.RatingBalancingStrategy},
 		},
 		{
 			name:      "unknown strategy number",
 			overrides: &dshackle.ConfigOverrides{BalancingStrategy: dshackle.BalancingStrategy(99)},
-			expected:  flow.ConfigOverrides{},
+			expected:  protocol.ConfigOverrides{},
 		},
 		{
 			name:      "label balancing off",
 			overrides: &dshackle.ConfigOverrides{LabelBalancing: new(false)},
-			expected:  flow.ConfigOverrides{SkipLabelBalancing: true},
+			expected:  protocol.ConfigOverrides{SkipLabelBalancing: true},
 		},
 		{
 			name:      "label balancing true is a no-op",
 			overrides: &dshackle.ConfigOverrides{LabelBalancing: new(true)},
-			expected:  flow.ConfigOverrides{},
+			expected:  protocol.ConfigOverrides{},
 		},
 		{
 			name:      "cache off",
 			overrides: &dshackle.ConfigOverrides{Cache: new(false)},
-			expected:  flow.ConfigOverrides{SkipCache: true},
+			expected:  protocol.ConfigOverrides{SkipCache: true},
 		},
 		{
 			name:      "cache true is a no-op",
 			overrides: &dshackle.ConfigOverrides{Cache: new(true)},
-			expected:  flow.ConfigOverrides{},
+			expected:  protocol.ConfigOverrides{},
 		},
 		{
 			name:      "empty dispatch",
 			overrides: &dshackle.ConfigOverrides{Dispatch: &dshackle.DispatchOverrides{}},
-			expected:  flow.ConfigOverrides{},
+			expected:  protocol.ConfigOverrides{},
 		},
 		{
 			name:      "dispatch keeps false as false",
 			overrides: &dshackle.ConfigOverrides{Dispatch: &dshackle.DispatchOverrides{Broadcast: new(true), MaximumValue: new(false)}},
-			expected:  flow.ConfigOverrides{Broadcast: new(true), MaximumValue: new(false)},
+			expected:  protocol.ConfigOverrides{Broadcast: new(true), MaximumValue: new(false)},
 		},
 		{
 			name:      "not-null alone",
 			overrides: &dshackle.ConfigOverrides{Dispatch: &dshackle.DispatchOverrides{NotNull: new(false)}},
-			expected:  flow.ConfigOverrides{NotNull: new(false)},
+			expected:  protocol.ConfigOverrides{NotNull: new(false)},
 		},
 		{
 			name: "everything at once",
@@ -88,7 +88,7 @@ func TestMapConfigOverrides(t *testing.T) {
 				Cache:             new(false),
 				Dispatch:          &dshackle.DispatchOverrides{Broadcast: new(true), MaximumValue: new(true), NotNull: new(true)},
 			},
-			expected: flow.ConfigOverrides{
+			expected: protocol.ConfigOverrides{
 				BalancingStrategy:  config.BaseBalancingStrategy,
 				SkipLabelBalancing: true,
 				SkipCache:          true,
@@ -96,6 +96,41 @@ func TestMapConfigOverrides(t *testing.T) {
 				MaximumValue:       new(true),
 				NotNull:            new(true),
 			},
+		},
+		{
+			name:      "empty failsafe",
+			overrides: &dshackle.ConfigOverrides{Failsafe: &dshackle.FailsafeOverrides{}},
+			expected:  protocol.ConfigOverrides{},
+		},
+		{
+			name:      "retry off",
+			overrides: &dshackle.ConfigOverrides{Failsafe: &dshackle.FailsafeOverrides{Retry: new(false)}},
+			expected:  protocol.ConfigOverrides{SkipRetry: true},
+		},
+		{
+			name:      "hedge off",
+			overrides: &dshackle.ConfigOverrides{Failsafe: &dshackle.FailsafeOverrides{Hedge: new(false)}},
+			expected:  protocol.ConfigOverrides{SkipHedge: true},
+		},
+		{
+			name:      "upstream retry off",
+			overrides: &dshackle.ConfigOverrides{Failsafe: &dshackle.FailsafeOverrides{UpstreamRetry: new(false)}},
+			expected:  protocol.ConfigOverrides{SkipUpstreamRetry: true},
+		},
+		{
+			name: "failsafe true is a no-op",
+			overrides: &dshackle.ConfigOverrides{
+				Failsafe: &dshackle.FailsafeOverrides{Retry: new(true), Hedge: new(true), UpstreamRetry: new(true)},
+			},
+			expected: protocol.ConfigOverrides{},
+		},
+		{
+			name: "failsafe all off, with the cache",
+			overrides: &dshackle.ConfigOverrides{
+				Cache:    new(false),
+				Failsafe: &dshackle.FailsafeOverrides{Retry: new(false), Hedge: new(false), UpstreamRetry: new(false)},
+			},
+			expected: protocol.ConfigOverrides{SkipCache: true, SkipRetry: true, SkipHedge: true, SkipUpstreamRetry: true},
 		},
 	}
 	for _, test := range tests {
@@ -166,4 +201,36 @@ func TestNativeCallAppliesConfigOverrides(t *testing.T) {
 	assert.False(t, reply.GetSucceed())
 	assert.Equal(t, int32(protocol.NoAvailableUpstreams), reply.GetItemErrorCode())
 	cacheProcessor.AssertNotCalled(t, "Receive", mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestBuildNativeCallRequestsSetsOverridesOnEveryRequest(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+	service := NewGrpcBlockchainService(&server_ctx.ApplicationServerContext{}, nil, signature.NewDisabledSigner())
+	configuredChain := chains.GetChainByGrpcId(int(dshackle.ChainRef_CHAIN_ETHEREUM__MAINNET))
+	nativeCall := func(overrides *dshackle.ConfigOverrides) *dshackle.NativeCallRequest {
+		return &dshackle.NativeCallRequest{
+			Chain: dshackle.ChainRef_CHAIN_ETHEREUM__MAINNET,
+			Items: []*dshackle.NativeCallItem{
+				{Id: 1, Method: "eth_blockNumber", Data: &dshackle.NativeCallItem_Payload{Payload: []byte(`[]`)}},
+				{Id: 2, Method: "eth_getBalance", Data: &dshackle.NativeCallItem_Payload{Payload: []byte(`["0x0000000000000000000000000000000000000000","0x10"]`)}},
+			},
+			ConfigOverrides: overrides,
+		}
+	}
+
+	overridden, _, failures := service.buildNativeCallRequests(configuredChain, nativeCall(&dshackle.ConfigOverrides{Cache: new(false), LabelBalancing: new(false)}))
+
+	require.Empty(t, failures)
+	require.Len(t, overridden, 2)
+	for _, request := range overridden {
+		assert.Equal(t, protocol.ConfigOverrides{SkipCache: true, SkipLabelBalancing: true}, request.RequestOptions().ConfigOverrides(), request.Method())
+	}
+
+	configured, _, failures := service.buildNativeCallRequests(configuredChain, nativeCall(nil))
+
+	require.Empty(t, failures)
+	require.Len(t, configured, 2)
+	for _, request := range configured {
+		assert.Equal(t, protocol.ConfigOverrides{}, request.RequestOptions().ConfigOverrides(), request.Method())
+	}
 }

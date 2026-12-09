@@ -170,6 +170,7 @@ type RequestHolder interface {
 	RequestHash() string
 	SpecMethod() *specs.Method
 	RequestObserver() *RequestObserver
+	RequestOptions() *RequestOptions
 	Selectors() []RequestSelector
 
 	ModifyParams(ctx context.Context, newValue any)

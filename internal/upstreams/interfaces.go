@@ -6,11 +6,11 @@ import (
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/samber/lo"
 )
 
@@ -69,7 +69,7 @@ type UpstreamSupervisor interface {
 	GetChainSupervisor(chain chains.Chain) ChainSupervisor
 	GetChainSupervisors() []ChainSupervisor
 	GetUpstream(string) Upstream
-	GetExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper]
+	GetExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper]
 	StartUpstreams()
 	// ApplyUpstreams reconciles the running upstreams with confs, which are effective
 	// (post-defaults, validated) upstream configs: it starts the new ones, removes the

@@ -2,19 +2,19 @@ package emerald
 
 import (
 	"github.com/drpcorg/nodecore/internal/config"
-	"github.com/drpcorg/nodecore/internal/upstreams/flow"
+	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/public/pkg/dshackle"
 )
 
 // mapConfigOverrides turns the config overrides of a NativeCall request into
-// the flow's. Nothing is rejected: a field the client left out, a strategy
-// number this build does not know, and `true` for a setting that can only be
-// switched off all leave the configured value in place.
-func mapConfigOverrides(overrides *dshackle.ConfigOverrides) flow.ConfigOverrides {
+// the ones its requests carry. Nothing is rejected: a field the client left
+// out, a strategy number this build does not know, and `true` for a setting
+// that can only be switched off all leave the configured value in place.
+func mapConfigOverrides(overrides *dshackle.ConfigOverrides) protocol.ConfigOverrides {
 	if overrides == nil {
-		return flow.ConfigOverrides{}
+		return protocol.ConfigOverrides{}
 	}
-	mapped := flow.ConfigOverrides{
+	mapped := protocol.ConfigOverrides{
 		BalancingStrategy:  mapBalancingStrategy(overrides.GetBalancingStrategy()),
 		SkipLabelBalancing: switchedOff(overrides.LabelBalancing),
 		SkipCache:          switchedOff(overrides.Cache),
@@ -23,6 +23,11 @@ func mapConfigOverrides(overrides *dshackle.ConfigOverrides) flow.ConfigOverride
 		mapped.Broadcast = dispatch.Broadcast
 		mapped.MaximumValue = dispatch.MaximumValue
 		mapped.NotNull = dispatch.NotNull
+	}
+	if failsafe := overrides.GetFailsafe(); failsafe != nil {
+		mapped.SkipRetry = switchedOff(failsafe.Retry)
+		mapped.SkipHedge = switchedOff(failsafe.Hedge)
+		mapped.SkipUpstreamRetry = switchedOff(failsafe.UpstreamRetry)
 	}
 	return mapped
 }

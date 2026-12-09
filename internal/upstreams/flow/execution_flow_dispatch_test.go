@@ -146,45 +146,52 @@ func TestCreateRequestProcessorUsesNotNullWhenEnabled(t *testing.T) {
 	assert.IsType(t, &NotNullRequestProcessor{}, cacheProc.delegate)
 }
 
-func dispatchExec(mode config.UpstreamMode, overrides ConfigOverrides) *GenericExecutionFlow {
+func dispatchExec(mode config.UpstreamMode) *GenericExecutionFlow {
 	specs_utils.LoadMethodSpecs()
-	exec := &GenericExecutionFlow{
+	return &GenericExecutionFlow{
 		chain: chains.ETHEREUM,
 		appConfig: &config.AppConfig{UpstreamConfig: &config.UpstreamConfig{
 			IntegrityConfig: &config.IntegrityConfig{},
 			Mode:            mode,
 		}},
 	}
-	return exec.WithConfigOverrides(overrides)
 }
 
 func dispatchRequest(method string) protocol.RequestHolder {
 	return protocol.NewUpstreamJsonRpcRequest("1", protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: method}, false, "eth")
 }
 
+func dispatchRequestWith(method string, overrides protocol.ConfigOverrides) protocol.RequestHolder {
+	request := dispatchRequest(method)
+	request.RequestOptions().SetConfigOverrides(overrides)
+	return request
+}
+
 // default mode has every policy off: the override switches one on
 func TestCreateRequestProcessorDispatchOverrideForcesOn(t *testing.T) {
-	broadcast := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true)})
-	assert.IsType(t, &FanoutRequestProcessor{}, broadcast.createRequestProcessor(dispatchRequest("eth_sendRawTransaction")))
+	exec := dispatchExec(config.DefaultMode)
 
-	maximumValue := dispatchExec(config.DefaultMode, ConfigOverrides{MaximumValue: new(true)})
-	assert.IsType(t, &FanoutRequestProcessor{}, maximumValue.createRequestProcessor(dispatchRequest("eth_getTransactionCount")))
+	broadcast := dispatchRequestWith("eth_sendRawTransaction", protocol.ConfigOverrides{Broadcast: new(true)})
+	assert.IsType(t, &FanoutRequestProcessor{}, exec.createRequestProcessor(broadcast))
 
-	notNull := dispatchExec(config.DefaultMode, ConfigOverrides{NotNull: new(true)})
-	cacheProc, ok := notNull.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")).(*CacheRequestProcessor)
+	maximumValue := dispatchRequestWith("eth_getTransactionCount", protocol.ConfigOverrides{MaximumValue: new(true)})
+	assert.IsType(t, &FanoutRequestProcessor{}, exec.createRequestProcessor(maximumValue))
+
+	notNull := dispatchRequestWith("eth_getTransactionByHash", protocol.ConfigOverrides{NotNull: new(true)})
+	cacheProc, ok := exec.createRequestProcessor(notNull).(*CacheRequestProcessor)
 	require.True(t, ok)
 	assert.IsType(t, &NotNullRequestProcessor{}, cacheProc.delegate)
 }
 
 // strict mode has every policy on: the override switches one off
 func TestCreateRequestProcessorDispatchOverrideForcesOff(t *testing.T) {
-	for method, overrides := range map[string]ConfigOverrides{
+	for method, overrides := range map[string]protocol.ConfigOverrides{
 		"eth_sendRawTransaction":   {Broadcast: new(false)},
 		"eth_getTransactionCount":  {MaximumValue: new(false)},
 		"eth_getTransactionByHash": {NotNull: new(false)},
 	} {
-		exec := dispatchExec(config.StrictMode, overrides)
-		cacheProc, ok := exec.createRequestProcessor(dispatchRequest(method)).(*CacheRequestProcessor)
+		exec := dispatchExec(config.StrictMode)
+		cacheProc, ok := exec.createRequestProcessor(dispatchRequestWith(method, overrides)).(*CacheRequestProcessor)
 		require.True(t, ok, method)
 		assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate, method)
 	}
@@ -192,36 +199,40 @@ func TestCreateRequestProcessorDispatchOverrideForcesOff(t *testing.T) {
 
 // each policy reads its own field only
 func TestCreateRequestProcessorDispatchOverrideIsPerPolicy(t *testing.T) {
-	exec := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true)})
+	exec := dispatchExec(config.DefaultMode)
+	request := dispatchRequestWith("eth_getTransactionCount", protocol.ConfigOverrides{Broadcast: new(true)})
 
-	cacheProc, ok := exec.createRequestProcessor(dispatchRequest("eth_getTransactionCount")).(*CacheRequestProcessor)
+	cacheProc, ok := exec.createRequestProcessor(request).(*CacheRequestProcessor)
 	require.True(t, ok)
 	assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate)
 }
 
 // a method without a dispatch policy ignores the fields
 func TestCreateRequestProcessorDispatchOverrideIgnoredWithoutPolicy(t *testing.T) {
-	exec := dispatchExec(config.DefaultMode, ConfigOverrides{Broadcast: new(true), MaximumValue: new(true), NotNull: new(true)})
+	exec := dispatchExec(config.DefaultMode)
+	request := dispatchRequestWith("eth_call", protocol.ConfigOverrides{Broadcast: new(true), MaximumValue: new(true), NotNull: new(true)})
 
-	cacheProc, ok := exec.createRequestProcessor(dispatchRequest("eth_call")).(*CacheRequestProcessor)
+	cacheProc, ok := exec.createRequestProcessor(request).(*CacheRequestProcessor)
 	require.True(t, ok)
 	assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate)
 }
 
 func TestCreateRequestProcessorSkipCacheLeavesProcessorsUnwrapped(t *testing.T) {
-	plain := dispatchExec(config.DefaultMode, ConfigOverrides{SkipCache: true})
-	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequest("eth_call")))
-	// a dispatch method whose policy is off
-	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")))
+	skipCache := protocol.ConfigOverrides{SkipCache: true}
 
-	notNull := dispatchExec(config.StrictMode, ConfigOverrides{SkipCache: true})
-	assert.IsType(t, &NotNullRequestProcessor{}, notNull.createRequestProcessor(dispatchRequest("eth_getTransactionByHash")))
+	plain := dispatchExec(config.DefaultMode)
+	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequestWith("eth_call", skipCache)))
+	// a dispatch method whose policy is off
+	assert.IsType(t, &UnaryRequestProcessor{}, plain.createRequestProcessor(dispatchRequestWith("eth_getTransactionByHash", skipCache)))
+
+	notNull := dispatchExec(config.StrictMode)
+	assert.IsType(t, &NotNullRequestProcessor{}, notNull.createRequestProcessor(dispatchRequestWith("eth_getTransactionByHash", skipCache)))
 }
 
 // integrity is not overridable and was never cache-wrapped
 func TestCreateRequestProcessorSkipCacheKeepsIntegrity(t *testing.T) {
-	exec := dispatchExec(config.DefaultMode, ConfigOverrides{SkipCache: true})
+	exec := dispatchExec(config.DefaultMode)
 	exec.appConfig.UpstreamConfig.IntegrityConfig.Enabled = true
 
-	assert.IsType(t, &IntegrityRequestProcessor{}, exec.createRequestProcessor(dispatchRequest("eth_blockNumber")))
+	assert.IsType(t, &IntegrityRequestProcessor{}, exec.createRequestProcessor(dispatchRequestWith("eth_blockNumber", protocol.ConfigOverrides{SkipCache: true})))
 }

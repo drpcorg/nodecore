@@ -23,6 +23,7 @@ type UpstreamGrpcRequest struct {
 	requestParams *RequestParams
 	specMethod    *specs.Method
 	observer      *RequestObserver
+	options       RequestOptions
 	selectors     []RequestSelector
 
 	requestKeyOnce sync.Once
@@ -107,6 +108,11 @@ func (u *UpstreamGrpcRequest) RequestHash() string {
 
 func (u *UpstreamGrpcRequest) RequestParams() *RequestParams {
 	return u.requestParams
+}
+
+// RequestOptions is never nil: the options live in the request itself.
+func (u *UpstreamGrpcRequest) RequestOptions() *RequestOptions {
+	return &u.options
 }
 
 func (u *UpstreamGrpcRequest) Selectors() []RequestSelector {

@@ -6,8 +6,12 @@ import (
 	"testing"
 	"time"
 
+	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
+	"github.com/drpcorg/nodecore/internal/upstreams"
+	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/flow"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/test_utils"
@@ -62,7 +66,7 @@ func TestUnaryRequestProcessorCantGetUpstreamThenError(t *testing.T) {
 
 	unaryRespWrapper := response.(*flow.UnaryResponse).ResponseWrapper
 
-	upSupervisor.AssertNotCalled(t, "GetUpstream")
+	upSupervisor.AssertNotCalled(t, "GetUpstream", mock.Anything)
 	upSupervisor.AssertExpectations(t)
 	strategy.AssertExpectations(t)
 
@@ -141,4 +145,143 @@ func TestUnaryRequestProcessorUpstreamRemovedAfterSelectionThenError(t *testing.
 	assert.Equal(t, flow.NoUpstream, unaryRespWrapper.UpstreamId)
 	assert.True(t, unaryRespWrapper.Response.HasError())
 	assert.Equal(t, protocol.NoAvailableUpstreamsError(), unaryRespWrapper.Response.GetError())
+}
+
+// failsafeFixture is two upstreams behind a mocked supervisor, and a strategy
+// that hands them out in order: id1 on its first selection, id2 on its second.
+type failsafeFixture struct {
+	supervisor *mocks.UpstreamSupervisorMock
+	strategy   *mocks.MockStrategy
+	first      *mocks.ConnectorMock
+	second     *mocks.ConnectorMock
+	request    protocol.RequestHolder
+}
+
+func newFailsafeFixture(
+	executor *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper],
+	overrides protocol.ConfigOverrides,
+) *failsafeFixture {
+	specs_utils.LoadMethodSpecs()
+	fixture := &failsafeFixture{
+		supervisor: mocks.NewUpstreamSupervisorMock(),
+		strategy:   mocks.NewMockStrategy(),
+		first:      mocks.NewConnectorMockWithType(specs.JsonRpcConnector),
+		second:     mocks.NewConnectorMockWithType(specs.JsonRpcConnector),
+		request:    protocol.NewUpstreamJsonRpcRequest("223", protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: "eth_call"}, false, "eth"),
+	}
+	fixture.request.RequestOptions().SetConfigOverrides(overrides)
+
+	fixture.supervisor.On("GetExecutor").Return(executor)
+	fixture.supervisor.On("GetUpstream", "id1").Return(failsafeUpstream("id1", fixture.first)).Maybe()
+	fixture.supervisor.On("GetUpstream", "id2").Return(failsafeUpstream("id2", fixture.second)).Maybe()
+	fixture.strategy.On("SelectUpstream", fixture.request).Return("id1", nil).Once()
+	fixture.strategy.On("SelectUpstream", fixture.request).Return("id2", nil).Once()
+
+	return fixture
+}
+
+func (f *failsafeFixture) process() *protocol.ResponseHolderWrapper {
+	processor := flow.NewUnaryRequestProcessor(chains.ETHEREUM, f.supervisor)
+	response := processor.ProcessRequest(context.Background(), f.strategy, f.request)
+	return response.(*flow.UnaryResponse).ResponseWrapper
+}
+
+func failsafeUpstream(id string, connector connectors.ApiConnector) *upstreams.GenericUpstream {
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         id,
+		Chain:      chains.ETHEREUM,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     &config.Upstream{Id: id, PollInterval: 10 * time.Millisecond, Options: &chains.Options{InternalTimeout: 5 * time.Second}},
+		Index:      "00012",
+		State:      protocol.DefaultUpstreamState(mocks.NewMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil),
+	})
+}
+
+func retryableReply() *protocol.ReplyError {
+	return protocol.NewReplyError("223", protocol.ServerError(), protocol.JsonRpc, protocol.PartialFailure)
+}
+
+func okReply() protocol.ResponseHolder {
+	return protocol.NewSimpleHttpUpstreamResponse("223", []byte(`"0x1"`), protocol.JsonRpc)
+}
+
+func retryExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
+	return resilience.NewFlowPolicyExecutor(&config.FailsafeConfig{RetryConfig: &config.RetryConfig{Attempts: 3}})
+}
+
+func hedgeExecutor(delay time.Duration) *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
+	return resilience.NewFlowPolicyExecutor(&config.FailsafeConfig{HedgeConfig: &config.HedgeConfig{Delay: delay, Count: 1}})
+}
+
+func TestUnaryRequestProcessorRetriesOnAnotherUpstream(t *testing.T) {
+	fixture := newFailsafeFixture(retryExecutor(), protocol.ConfigOverrides{})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(retryableReply())
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply())
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id2", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
+	fixture.strategy.AssertNumberOfCalls(t, "SelectUpstream", 2)
+}
+
+func TestUnaryRequestProcessorSkipRetryReturnsFirstAnswer(t *testing.T) {
+	fixture := newFailsafeFixture(retryExecutor(), protocol.ConfigOverrides{SkipRetry: true})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(retryableReply())
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply()).Maybe()
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id1", wrapper.UpstreamId)
+	assert.Equal(t, protocol.ServerError(), wrapper.Response.GetError())
+	fixture.strategy.AssertNumberOfCalls(t, "SelectUpstream", 1)
+	fixture.second.AssertNotCalled(t, "SendRequest", mock.Anything, mock.Anything)
+}
+
+func TestUnaryRequestProcessorHedgesSlowUpstream(t *testing.T) {
+	fixture := newFailsafeFixture(hedgeExecutor(50*time.Millisecond), protocol.ConfigOverrides{})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(okReply()).After(400 * time.Millisecond)
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply())
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id2", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
+}
+
+func TestUnaryRequestProcessorSkipHedgeWaitsForFirst(t *testing.T) {
+	fixture := newFailsafeFixture(hedgeExecutor(50*time.Millisecond), protocol.ConfigOverrides{SkipHedge: true})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(okReply()).After(150 * time.Millisecond)
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply()).Maybe()
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id1", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
+	fixture.strategy.AssertNumberOfCalls(t, "SelectUpstream", 1)
+}
+
+func TestUnaryRequestProcessorSkipHedgeKeepsRetry(t *testing.T) {
+	executor := resilience.NewFlowPolicyExecutor(&config.FailsafeConfig{
+		HedgeConfig: &config.HedgeConfig{Delay: time.Second, Count: 1},
+		RetryConfig: &config.RetryConfig{Attempts: 3},
+	})
+	fixture := newFailsafeFixture(executor, protocol.ConfigOverrides{SkipHedge: true})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(retryableReply())
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply())
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id2", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
+}
+
+func TestUnaryRequestProcessorSkipsWithoutConfiguredPolicies(t *testing.T) {
+	fixture := newFailsafeFixture(test_utils.CreateExecutor(), protocol.ConfigOverrides{SkipRetry: true, SkipHedge: true})
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).Return(okReply())
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id1", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
 }

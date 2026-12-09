@@ -183,12 +183,19 @@ message ConfigOverrides {
     optional bool label_balancing = 2;
     DispatchOverrides dispatch = 3;
     optional bool cache = 4;
+    FailsafeOverrides failsafe = 5;
 }
 
 message DispatchOverrides {
     optional bool broadcast = 1;
     optional bool maximum_value = 2;
     optional bool not_null = 3;
+}
+
+message FailsafeOverrides {
+    optional bool retry = 1;
+    optional bool hedge = 2;
+    optional bool upstream_retry = 3;
 }
 ```
 
@@ -203,6 +210,12 @@ message DispatchOverrides {
 | | not set | as configured |
 | `cache` | `false` | the [response cache](04-cache.md) is neither read nor written |
 | | `true`, or not set | as configured |
+| `failsafe.retry` | `false` | the `retry` of [`upstream-config.failsafe-config`](05-upstream-config.md#failsafe-config) is not applied: the answer of the first selected upstream is returned, a retryable error included |
+| | `true`, or not set | as configured |
+| `failsafe.hedge` | `false` | the `hedge` of `upstream-config.failsafe-config` is not applied: a slow request is not duplicated |
+| | `true`, or not set | as configured |
+| `failsafe.upstream_retry` | `false` | the `retry` of an upstream's own [`failsafe-config`](05-upstream-config.md#upstreams) is not applied on any upstream: each send made for the request happens once |
+| | `true`, or not set | as configured |
 
 No value is rejected: one that has no effect is ignored.
 
@@ -212,9 +225,13 @@ Things to know:
 - **`label_balancing: false` reaches every upstream of the chain.** Upstreams of a later group serve the request as often as the strategy picks them, and so do the upstreams that `include-default: false` keeps out of routing. With it, a request that asks for the freshest head (a height selector with a block tag) is ordered by head across the whole chain, not inside one group.
 - **A dispatch field matters only for methods whose spec declares that policy.** `dispatch.broadcast: true` does not make any other method fan out.
 - **A forced fan-out goes to the upstreams the routing yields.** On a chain with `label-balancing` and `pass-on-error: true` that is one upstream per group; together with `label_balancing: false` it is every upstream.
+- **The three `failsafe` switches are independent.** `failsafe.retry: false` with the hedge left on still duplicates a slow request to another upstream; each copy then makes one selection and is not retried.
+- **A `failsafe` switch for a policy the config does not have changes nothing.** The request runs as it would have anyway.
+- **`failsafe.retry: false` on a chain with `label-balancing` makes one selection.** Moving to the next upstream or to the next group after an error is done by the retry, so `pass-on-error` and the fall-through inside a group do not happen: the error of the first selected upstream is the answer. A group that has no available upstream at selection time is still skipped.
+- **Methods served by a dispatch policy follow only `failsafe.upstream_retry`.** A broadcast, a maximum-value or a not-null request does not go through the retry and the hedge of `upstream-config.failsafe-config`, so `failsafe.retry` and `failsafe.hedge` do not change it. The fan-out and the not-null walk over upstreams are switched by `dispatch`.
 - **Selectors keep filtering as before.** An upstream a selector of the request rejects does not serve it, whatever the overrides say.
 - **`NativeSubscribe` has no overrides.**
-- **An instance built before this field ignores it** and routes by its config; nothing in the reply tells the two apart. `Describe` returns the build version.
+- **An instance built before a field of `config_overrides` existed ignores that field** and serves the request by its config; nothing in the reply tells the two apart. `Describe` returns the build version.
 
 ## Response signing
 
