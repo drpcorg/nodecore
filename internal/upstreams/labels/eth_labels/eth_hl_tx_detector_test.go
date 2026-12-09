@@ -161,6 +161,70 @@ func TestEthHLTxLabelsDetectorDetectLabelsReturnsFalseWhenNoNativeTxIsFound(t *t
 	connector.AssertExpectations(t)
 }
 
+func TestEthHLTxLabelsDetectorDetectLabelsReturnsTrueWhenSystemTxFromOtherSenderIsFound(t *testing.T) {
+	latestBlockRequest, err := protocol.NewInternalUpstreamJsonRpcRequest("eth_blockNumber", nil, chains.HYPERLIQUID)
+	require.NoError(t, err)
+
+	connector := mocks.NewConnectorMock()
+	connector.On("GetUrl").Return("https://hl.example.com")
+
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(test_utils.UpstreamJsonRpcRequestMatcher(latestBlockRequest))).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`"0x12c"`), protocol.JsonRpc)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchHLReceiptRequest("0x12a"))).
+		Return(protocol.NewSimpleHttpUpstreamResponse(
+			"1",
+			[]byte(`[{"from":"0x6b9e773128f453f5c2c60935ee2de2cbc5390a24","cumulativeGasUsed":"0x0"},{"from":"0x1111111111111111111111111111111111111111","cumulativeGasUsed":"0x5208"}]`),
+			protocol.JsonRpc,
+		)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchAnyHLReceiptRequest)).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`[]`), protocol.JsonRpc))
+
+	detector := eth_labels.NewEthHLTxLabelsDetector("upstream-id", chains.HYPERLIQUID, time.Second, connector)
+
+	result := detector.DetectLabels(context.Background())
+
+	assert.Equal(t, map[string]string{
+		"include_hl_native_tx": "true",
+		"exclude_hl_native_tx": "false",
+	}, result)
+	connector.AssertExpectations(t)
+}
+
+func TestEthHLTxLabelsDetectorDetectLabelsReturnsFalseWhenOnlyRegularTxsAreFound(t *testing.T) {
+	latestBlockRequest, err := protocol.NewInternalUpstreamJsonRpcRequest("eth_blockNumber", nil, chains.HYPERLIQUID)
+	require.NoError(t, err)
+
+	connector := mocks.NewConnectorMock()
+	connector.On("GetUrl").Return("https://hl.example.com")
+
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(test_utils.UpstreamJsonRpcRequestMatcher(latestBlockRequest))).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`"0x12c"`), protocol.JsonRpc)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchAnyHLReceiptRequest)).
+		Return(protocol.NewSimpleHttpUpstreamResponse(
+			"1",
+			[]byte(`[{"from":"0x1111111111111111111111111111111111111111","cumulativeGasUsed":"0x5208"},{"from":"0x3333333333333333333333333333333333333333"}]`),
+			protocol.JsonRpc,
+		))
+
+	detector := eth_labels.NewEthHLTxLabelsDetector("upstream-id", chains.HYPERLIQUID, time.Second, connector)
+
+	result := detector.DetectLabels(context.Background())
+
+	assert.Equal(t, map[string]string{
+		"include_hl_native_tx": "false",
+		"exclude_hl_native_tx": "true",
+	}, result)
+	connector.AssertExpectations(t)
+}
+
 func TestEthHLTxLabelsDetectorDetectLabelsRunsOnlyEveryFifthProbe(t *testing.T) {
 	latestBlockRequest, err := protocol.NewInternalUpstreamJsonRpcRequest("eth_blockNumber", nil, chains.HYPERLIQUID)
 	require.NoError(t, err)

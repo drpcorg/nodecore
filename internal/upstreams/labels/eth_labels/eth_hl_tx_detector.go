@@ -173,7 +173,8 @@ func (e *EthHLTxLabelsDetector) blockHasNativeTx(ctx context.Context, blockHex, 
 	}
 
 	var receipts []struct {
-		From string `json:"from"`
+		From              string `json:"from"`
+		CumulativeGasUsed string `json:"cumulativeGasUsed"`
 	}
 	if err := sonic.Unmarshal(resp.ResponseResult(), &receipts); err != nil {
 		log.Error().Err(err).Msgf("unable to parse a HL tx status response of upstream '%s'", e.upstreamId)
@@ -181,11 +182,17 @@ func (e *EthHLTxLabelsDetector) blockHasNativeTx(ctx context.Context, blockHex, 
 	}
 
 	for _, r := range receipts {
-		if r.From == nativeTxFrom {
+		// 0x2222… is only the HYPE sender; any system tx sits at the block start and uses no gas
+		if r.From == nativeTxFrom || isZeroQuantity(r.CumulativeGasUsed) {
 			return true
 		}
 	}
 	return false
+}
+
+func isZeroQuantity(hex string) bool {
+	digits := strings.TrimPrefix(hex, "0x")
+	return digits != "" && strings.Trim(digits, "0") == ""
 }
 
 var _ labels.LabelsDetector = (*EthHLTxLabelsDetector)(nil)
