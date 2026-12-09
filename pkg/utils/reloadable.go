@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,7 +32,7 @@ const reloadableFetchTimeout = 10 * time.Second
 // URL fetched with a GET, or a local file path (a file:// prefix is accepted). A
 // refresh decodes the bytes into a
 // fresh T and swaps it in; unchanged bytes are skipped, and a fetch or decode failure
-// keeps the current value. Whatever a T derives from its fields it does in its own
+// or empty content keeps the current value. Whatever a T derives from its fields it does in its own
 // UnmarshalYAML / UnmarshalJSON hook. Readers never mutate what Get returns.
 type Reloadable[T any] struct {
 	value  atomic.Pointer[T]
@@ -93,6 +94,10 @@ func (r *Reloadable[T]) load(ctx context.Context) error {
 	data, err := fetch(ctx, r.source)
 	if err != nil {
 		return err
+	}
+	// a file caught mid-rewrite reads as empty and would decode into a zero value
+	if len(bytes.TrimSpace(data)) == 0 {
+		return errors.New("empty content")
 	}
 
 	hasher := fnv.New64a()

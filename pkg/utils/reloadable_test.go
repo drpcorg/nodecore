@@ -130,6 +130,19 @@ func TestReloadableKeepsPreviousOnBadContent(t *testing.T) {
 	assert.Equal(t, "A", holder.Get().Upper)
 }
 
+func TestReloadableKeepsPreviousOnEmptyContent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "doc.yaml")
+	writeDoc(t, path, "name: a")
+	holder := utils.NewReloadable(ctx, &doc{}, path, utils.YAML, reloadPeriod)
+	require.Eventually(t, func() bool { return holder.Get().Upper == "A" }, waitFor, tick)
+
+	writeDoc(t, path, " \n")
+	time.Sleep(3 * reloadPeriod)
+	assert.Equal(t, "A", holder.Get().Upper)
+}
+
 func TestReloadableKeepsPreviousOnNon200(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
