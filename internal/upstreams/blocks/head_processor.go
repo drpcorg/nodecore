@@ -87,7 +87,7 @@ func NewGenericHeadProcessor(
 	chainValidator validations.SettingsValidator,
 ) *GenericHeadProcessor {
 	configuredChain := chains.GetChain(upConfig.ChainName)
-	head := createHead(ctx, upConfig.Id, upConfig.PollInterval, upConfig.HeadMode, headConnector, specific, upConfig.Options)
+	head := createHead(ctx, upConfig, configuredChain, headConnector, specific)
 
 	headNoUpdatesTimeout := 1 * time.Minute
 	switch head.(type) {
@@ -95,7 +95,8 @@ func NewGenericHeadProcessor(
 		if upConfig.PollInterval >= headNoUpdatesTimeout {
 			headNoUpdatesTimeout = upConfig.PollInterval * 3
 		}
-	case *SubscriptionHead:
+	case *SubscriptionHead, *ThrottledHead:
+		// a throttled head is a subscription head underneath
 		if configuredChain.Settings.ExpectedBlockTime >= headNoUpdatesTimeout {
 			headNoUpdatesTimeout = configuredChain.Settings.ExpectedBlockTime + headNoUpdatesTimeout
 		}
@@ -261,21 +262,23 @@ func (h *GenericHeadProcessor) checkChain(ctx context.Context) (validations.Vali
 	return result, true
 }
 
+// createHead builds the head for the connector the upstream tracks its head on. Everything
+// that shapes the head - poll interval, head mode, timeouts, head throttle - comes from the
+// upstream's config.
 func createHead(
 	ctx context.Context,
-	id string, pollInterval time.Duration,
-	headMode config.HeadMode,
+	upConfig *config.Upstream,
+	chain *chains.ConfiguredChain,
 	headConnector connectors.ApiConnector,
 	specific BlockChainSpecific,
-	options *chains.Options,
 ) Head {
 	switch headConnector.GetType() {
 	case specs.JsonRpcConnector, specs.TendermintConnector, specs.RestConnector, specs.RestIndexer:
-		return NewRpcHead(ctx, id, options.InternalTimeout, pollInterval, specific)
+		return createRpcHead(ctx, upConfig, specific)
 	case specs.WebsocketConnector:
-		return NewSubHead(ctx, id, options.InternalTimeout, headConnector, specific)
+		return createSubHead(ctx, upConfig, chain, headConnector, specific)
 	case specs.GrpcConnector:
-		return createGrpcHead(ctx, id, pollInterval, headMode, headConnector, specific, options)
+		return createGrpcHead(ctx, upConfig, chain, headConnector, specific)
 	default:
 		return nil
 	}
@@ -287,20 +290,41 @@ func createHead(
 // and is left to the subscription head, which fails loudly on Start.
 func createGrpcHead(
 	ctx context.Context,
-	id string, pollInterval time.Duration,
-	headMode config.HeadMode,
+	upConfig *config.Upstream,
+	chain *chains.ConfiguredChain,
 	headConnector connectors.ApiConnector,
 	specific BlockChainSpecific,
-	options *chains.Options,
 ) Head {
-	if headMode == config.HeadModePoll {
-		return NewRpcHead(ctx, id, options.InternalTimeout, pollInterval, specific)
+	if upConfig.HeadMode == config.HeadModePoll {
+		return createRpcHead(ctx, upConfig, specific)
 	}
 	if _, err := specific.SubscribeHeadRequest(); errors.Is(err, ErrUnsupportedHeadSubscriptions) {
-		log.Warn().Msgf("upstream %s: the chain does not support head subscriptions, falling back to head polling", id)
-		return NewRpcHead(ctx, id, options.InternalTimeout, pollInterval, specific)
+		log.Warn().Msgf("upstream %s: the chain does not support head subscriptions, falling back to head polling", upConfig.Id)
+		return createRpcHead(ctx, upConfig, specific)
 	}
-	return NewSubHead(ctx, id, options.InternalTimeout, headConnector, specific)
+	return createSubHead(ctx, upConfig, chain, headConnector, specific)
+}
+
+func createRpcHead(ctx context.Context, upConfig *config.Upstream, specific BlockChainSpecific) Head {
+	return NewRpcHead(ctx, upConfig.Id, upConfig.Options.InternalTimeout, upConfig.PollInterval, specific)
+}
+
+// createSubHead builds a subscription-driven head and wraps it in a ThrottledHead when the
+// head throttle is enabled for its chain. Without resolved settings, or with the throttle
+// off, the subscription head is returned as it is. A polling head delivers at most one head
+// per poll and is never wrapped.
+func createSubHead(
+	ctx context.Context,
+	upConfig *config.Upstream,
+	chain *chains.ConfiguredChain,
+	headConnector connectors.ApiConnector,
+	specific BlockChainSpecific,
+) Head {
+	subHead := NewSubHead(ctx, upConfig.Id, upConfig.Options.InternalTimeout, headConnector, specific)
+	if upConfig.HeadThrottle == nil || !*upConfig.HeadThrottle.Enabled {
+		return subHead
+	}
+	return NewThrottledHead(ctx, upConfig.Id, chain, subHead, upConfig.HeadThrottle)
 }
 
 var _ HeadProcessor = (*GenericHeadProcessor)(nil)

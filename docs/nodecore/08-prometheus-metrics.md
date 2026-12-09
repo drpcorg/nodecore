@@ -265,6 +265,40 @@ This document describes all Prometheus metrics exposed by nodecore on the `metri
 
 ---
 
+### `nodecore_upstream_head_throttled`
+
+**Type:** Gauge
+
+**Description:** Whether the head throttle is limiting the upstream's heads: `1` = throttled, `0` = not. Reported only for upstreams whose head is throttle-wrapped.
+
+**Labels:**
+
+- `chain` - The blockchain network
+- `upstream` - The upstream ID
+
+**Source:** `internal/upstreams/blocks/throttled_head.go`
+
+**Use Case:** Alert on upstreams that deliver heads faster than their limit, usually nodes that are catching up.
+
+---
+
+### `nodecore_upstream_heads_skipped_total`
+
+**Type:** Counter
+
+**Description:** The number of heads the head throttle skipped for an upstream. Reported only for upstreams whose head is throttle-wrapped.
+
+**Labels:**
+
+- `chain` - The blockchain network
+- `upstream` - The upstream ID
+
+**Source:** `internal/upstreams/blocks/throttled_head.go`
+
+**Use Case:** Measure how much head traffic the throttle removes.
+
+---
+
 ### `nodecore_upstream_head_lag`
 
 **Type:** Gauge

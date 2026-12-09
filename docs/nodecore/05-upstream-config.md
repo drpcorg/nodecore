@@ -44,6 +44,12 @@ upstream-config:
         maximum-value: false
         not-null: false
       poll-interval: 45s
+      head-throttle:
+        enabled: true
+        speed-factor: 10
+        min-heads-per-second: 10
+        budget: 2000
+        check-period: 10s
     polygon:
       poll-interval: 30s
   score-policy-config:
@@ -160,6 +166,7 @@ This mode is the right choice when upstreams are self-hosted or unmetered, when 
 | `disable-methods-detection` | `true` (off) | `false` (on) |
 | `validate-syncing` | `false` (off) | `true` (on) |
 | `validate-lag` | `false` (off) | `true` (on) |
+| `chain-defaults.<chain>.head-throttle.enabled` | `false` (off) | `true` (on) |
 | `validate-peers` | `false` (off) | `true` (on) |
 | `validate-call-limit` | `false` (off) | `true` (on) |
 | `integrity.enabled` | as configured (default `false`) | forced to `false` |
@@ -438,6 +445,17 @@ The `chain-defaults` section defines per-chain baseline settings. `<chain>.optio
   * See [Subscriptions](13-subscriptions.md) for how local synthesis and aggregation work
 * `<chain>.balancing-strategy` - Per-chain override of the global [`balancing-strategy`](#balancing-strategy). Selects how a normal request (one not already handled by a more specific path such as sticky-send, quorum, dispatch, or [label-balancing](#label-balancing)) picks an upstream: `rating` orders candidates by their [score-policy](#score-policy-config) rating, `base` uses plain round-robin. When unset, the chain inherits the global value
 * `<chain>.validate-lag` - When enabled, derives each upstream's availability from how far its head trails the chain head. An `Available` upstream that lags behind the best observed head by more than the chain's `settings.lags.syncing` threshold (a chain-metadata value from the embedded `chains.yaml`, overridable via [`NODECORE_EXTRA_CHAINS_PATH`](#extending-the-chain-registry-at-startup)) is marked `Syncing`, which deprioritizes it during routing until it catches up; when the lag drops back within the threshold the upstream's probe-reported status is restored. If a chain has no positive `settings.lags.syncing` threshold (i.e. `0` or unset), the check is disabled for that chain and no upstream is ever downgraded by lag. Unlike `validate-syncing`, which asks each node about its own sync state, this compares heads *across* upstreams of the chain, so it catches nodes that report healthy but silently fall behind. Mode-dependent default: `false` in `default` mode, `true` in `strict` mode
+* `<chain>.head-throttle` - Limits how fast one upstream may feed new heads into nodecore. A node that is catching up on old blocks pushes heads far faster than the chain produces them - hundreds per second on a chain that makes a block every few seconds - and its syncing probe does not always report it. Without a limit every one of those heads is processed. The throttle applies to heads that are pushed by the node: a `websocket` head connector, or a `grpc` one in `head-mode: subscribe`. A polled head delivers at most one head per poll and is never throttled.
+  * How it works: nodecore counts the heads the upstream delivers in every `check-period`. The allowed speed is `speed-factor` times the chain's expected block rate (from `expected-block-time` in [chains.yaml](https://github.com/drpcorg/public/blob/main/chains.yaml)), but never less than `min-heads-per-second`. The heads a period allows at that speed are free; each head above them is taken from the upstream's `budget` as it arrives, and a period under the allowed number refills the budget. The head that finds the budget empty switches the throttle on at once: nodecore then passes on the newest head once a second and skips the heads in between. The first `check-period` that ends with the upstream back within the limit switches the throttle off. Heads are counted, not heights, so a single head far ahead of the previous one - a WebSocket that comes back after an outage - is not mistaken for a flood
+  * `enabled` - Turns the throttle on or off for the chain. Mode-dependent default: `false` in `default` mode, `true` in `strict` mode
+  * `speed-factor` - How many times faster than the chain's expected block rate an upstream may deliver heads. Default: `10`. Must be at least `1`
+  * `min-heads-per-second` - The lowest limit an upstream can get, whatever `expected-block-time` says. Default: `10`. With the defaults every chain with a block time of one second or longer is limited to 10 heads per second, so an out-of-date `expected-block-time` cannot make nodecore throttle a healthy upstream of such a chain
+  * `budget` - How many heads above the allowed speed an upstream may deliver before it is throttled. It lets short bursts through untouched: a node that was down and delivers the blocks it missed, a reconnect that jumps ahead, a real burst of blocks on the chain. Default: `2000`
+  * `check-period` - The period the heads are counted over: its allowance is `check-period` times the allowed speed, and at its end the budget is refilled and the throttle may switch off. Default: `10s`. Must be at least `1s`
+  * While an EVM upstream is throttled its head has gaps, so the head liveness check (`disable-liveness-subscription-validation`), when it is on, withdraws its WebSocket capability: the upstream stops serving subscriptions until five minutes after it has caught up. Regular requests are not affected
+  * Observability: a log line when the throttle switches on and another when it switches off, and the `nodecore_upstream_head_throttled` and `nodecore_upstream_heads_skipped_total` [metrics](08-prometheus-metrics.md)
+
+  > **⚠️ Change these values very carefully.** The defaults are chosen so that a healthy upstream is never throttled, even on chains whose `expected-block-time` is out of date or that produce blocks in bursts. Lowering `speed-factor`, `min-heads-per-second` or `budget` can make nodecore skip heads of a healthy upstream, and on EVM chains that also takes its WebSocket capability away, so subscriptions stop being served from it. Raising them weakens the protection against a node that replays history. The usual reason to touch them is a single chain that reached the limit while healthy - change the values for that chain only.
 
 > **⚠️ Note**: Chain names in this section must match the identifiers defined in [chains.yaml](https://github.com/drpcorg/public/blob/main/chains.yaml)
 
