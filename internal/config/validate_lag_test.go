@@ -25,6 +25,10 @@ func TestValidateLagForModeDefault(t *testing.T) {
 	// Strict mode: a chain without the flag is enabled.
 	strictCfg := &UpstreamConfig{Mode: StrictMode}
 	assert.True(t, strictCfg.ValidateLagFor(chains.ETHEREUM.String()))
+
+	// Provider mode shares the strict fallbacks.
+	providerCfg := &UpstreamConfig{Mode: ProviderMode}
+	assert.True(t, providerCfg.ValidateLagFor(chains.ETHEREUM.String()))
 }
 
 func TestValidateLagForPerChainOverride(t *testing.T) {

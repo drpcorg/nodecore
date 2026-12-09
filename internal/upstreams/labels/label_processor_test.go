@@ -208,3 +208,66 @@ func TestGenericLabelsProcessorStopCancelsDetection(t *testing.T) {
 	}
 	detector.AssertExpectations(t)
 }
+
+func TestGenericLabelsProcessorDetectOnceCollectsFromEveryDetector(t *testing.T) {
+	clientDetector := mocks.NewLabelsDetectorMock()
+	clientDetector.On("DetectLabels", mock.Anything).Return(map[string]string{"client_type": "geth"}).Once()
+	archiveDetector := mocks.NewLabelsDetectorMock()
+	archiveDetector.On("DetectLabels", mock.Anything).Return(map[string]string{"archive": "true"}).Once()
+	processor := labels.NewGenericLabelsProcessor(
+		context.Background(), "up-1", []labels.LabelsDetector{clientDetector, archiveDetector}, time.Hour,
+	)
+
+	detected := processor.DetectOnce(context.Background())
+
+	assert.ElementsMatch(t, []lo.Tuple2[string, string]{lo.T2("client_type", "geth"), lo.T2("archive", "true")}, detected)
+	assert.False(t, processor.Running(), "a one-shot detection starts nothing")
+	clientDetector.AssertExpectations(t)
+	archiveDetector.AssertExpectations(t)
+}
+
+func TestGenericLabelsProcessorDetectOnceSkipsEmptyPairsAndFailedDetectors(t *testing.T) {
+	emptyPairs := mocks.NewLabelsDetectorMock()
+	emptyPairs.On("DetectLabels", mock.Anything).Return(map[string]string{"": "x", "k": ""}).Once()
+	failed := mocks.NewLabelsDetectorMock()
+	failed.On("DetectLabels", mock.Anything).Return(nil).Once()
+	processor := labels.NewGenericLabelsProcessor(
+		context.Background(), "up-1", []labels.LabelsDetector{emptyPairs, failed}, time.Hour,
+	)
+
+	assert.Empty(t, processor.DetectOnce(context.Background()))
+}
+
+// A detector that maps a failed request to a label would report the cancellation as one.
+func TestGenericLabelsProcessorDetectOnceReturnsNothingOnACancelledContext(t *testing.T) {
+	detector := mocks.NewLabelsDetectorMock()
+	detector.On("DetectLabels", mock.Anything).Return(map[string]string{"client_type": "geth"}).Maybe()
+	processor := labels.NewGenericLabelsProcessor(context.Background(), "up-1", []labels.LabelsDetector{detector}, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	assert.Empty(t, processor.DetectOnce(ctx))
+}
+
+// resettableLabelsDetector is a detector that counts how often it was told to forget.
+type resettableLabelsDetector struct {
+	*mocks.LabelsDetectorMock
+	resets int
+}
+
+func (r *resettableLabelsDetector) Reset() {
+	r.resets++
+}
+
+func TestGenericLabelsProcessorResetReachesItsDetectors(t *testing.T) {
+	resettable := &resettableLabelsDetector{LabelsDetectorMock: mocks.NewLabelsDetectorMock()}
+	plain := mocks.NewLabelsDetectorMock()
+	processor := labels.NewGenericLabelsProcessor(
+		context.Background(), "up-1", []labels.LabelsDetector{resettable, plain}, time.Hour,
+	)
+
+	processor.Reset()
+
+	assert.Equal(t, 1, resettable.resets)
+	plain.AssertExpectations(t)
+}

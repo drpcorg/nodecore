@@ -291,6 +291,15 @@ func TestSetOptionsDefaultsHandlesNilChainOptions(t *testing.T) {
 	assert.True(t, *options.DisableValidation)
 }
 
+func TestSetOptionsDefaultsProviderModeEqualsStrictMode(t *testing.T) {
+	strict, provider := &chains.Options{}, &chains.Options{}
+
+	setOptionsDefaults(strict, nil, chainSettings(nil), StrictMode)
+	setOptionsDefaults(provider, nil, chainSettings(nil), ProviderMode)
+
+	assert.Equal(t, strict, provider)
+}
+
 func TestSetOptionsDefaultsMethodsDetectionStrictModeFallback(t *testing.T) {
 	options := &chains.Options{}
 

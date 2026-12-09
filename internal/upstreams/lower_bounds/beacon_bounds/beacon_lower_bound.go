@@ -12,6 +12,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const (
@@ -55,6 +56,7 @@ func NewBeaconChainLowerBoundDetectors(
 }
 
 var _ lower_bounds.LowerBoundDetector = (*beaconLowerBoundDetector)(nil)
+var _ utils.Resetter = (*beaconLowerBoundDetector)(nil)
 
 // beaconLowerBoundDetector adapts a LowerBoundSearchCalculator + a probe/fetcher
 // pair to the LowerBoundDetector interface.
@@ -66,6 +68,12 @@ type beaconLowerBoundDetector struct {
 
 func (d *beaconLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
 	return d.calculator.DetectLowerBound(ctx, d.fetchLatest, d.probe)
+}
+
+// Reset forgets the bound the calculator remembers. The calculator is a field here and not
+// embedded, so the call has to be passed on.
+func (d *beaconLowerBoundDetector) Reset() {
+	d.calculator.Reset()
 }
 
 func (d *beaconLowerBoundDetector) SupportedTypes() []protocol.LowerBoundType {

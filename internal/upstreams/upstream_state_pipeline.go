@@ -20,13 +20,19 @@ type upstreamStatePipeline struct {
 	upstreamId string
 	chain      chains.Chain
 
-	events  chan protocol.AbstractUpstreamStateEvent
+	events chan protocol.AbstractUpstreamStateEvent
+	// initial is the state the upstream is built with, and the one it goes back to every
+	// time it is admitted. The handlers copy before they write, so it is never changed.
+	initial protocol.UpstreamState
 	current *utils.Atomic[protocol.UpstreamState]
 	subs    *utils.SubscriptionManager[protocol.UpstreamEvent]
 	reducer *upstreamStateReducer
 
 	aggregator   *event_processors.UpstreamProcessorAggregator
 	requirements []processorRequirement
+	// admissionRound: the upstream's health, labels and methods are checked once before it
+	// is admitted (provider mode)
+	admissionRound bool
 }
 
 // newUpstreamStatePipeline also makes the pipeline the emitter of the aggregator's
@@ -38,19 +44,22 @@ func newUpstreamStatePipeline(
 	reducer *upstreamStateReducer,
 	aggregator *event_processors.UpstreamProcessorAggregator,
 	requirements []processorRequirement,
+	admissionRound bool,
 ) *upstreamStatePipeline {
 	current := utils.NewAtomic[protocol.UpstreamState]()
 	current.Store(initial)
 
 	pipeline := &upstreamStatePipeline{
-		upstreamId:   upstreamId,
-		chain:        chain,
-		events:       make(chan protocol.AbstractUpstreamStateEvent, 1000),
-		current:      current,
-		subs:         utils.NewSubscriptionManager[protocol.UpstreamEvent](fmt.Sprintf("%s_upstream", upstreamId)),
-		reducer:      reducer,
-		aggregator:   aggregator,
-		requirements: requirements,
+		upstreamId:     upstreamId,
+		chain:          chain,
+		events:         make(chan protocol.AbstractUpstreamStateEvent, 1000),
+		initial:        initial,
+		current:        current,
+		subs:           utils.NewSubscriptionManager[protocol.UpstreamEvent](fmt.Sprintf("%s_upstream", upstreamId)),
+		reducer:        reducer,
+		aggregator:     aggregator,
+		requirements:   requirements,
+		admissionRound: admissionRound,
 	}
 	aggregator.SetEmitter(pipeline.emit)
 	return pipeline
@@ -64,6 +73,9 @@ func (p *upstreamStatePipeline) emit(event protocol.AbstractUpstreamStateEvent) 
 // drives the processors before it publishes: whatever just-started processors emit waits in
 // the channel, so subscribers see "admitted" before the first state update and "removed"
 // after the last one.
+//
+// The event that admits the upstream is prepared first (see prepareAdmission): everything that
+// remembers the node forgets it, and in provider mode the admission round fills the state.
 //
 // Once the context is cancelled the loop acts on nothing more, so it starts no processor
 // after the upstream's teardown has stopped them.
@@ -87,6 +99,13 @@ func (p *upstreamStatePipeline) run(ctx context.Context) {
 			// the cancellation
 			if ctx.Err() != nil {
 				return
+			}
+			if p.admits(event) {
+				p.prepareAdmission(ctx)
+				// a Stop during the admission round cancels it
+				if ctx.Err() != nil {
+					return
+				}
 			}
 			next := p.reducer.apply(p.current.Load(), event)
 

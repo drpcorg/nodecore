@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/samber/lo"
 )
 
@@ -101,6 +102,14 @@ func (f *typeFilter) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoun
 	}), nil
 }
 
+// Reset reaches the detector behind the filter, which may remember a bound.
+func (f *typeFilter) Reset() {
+	if resetter, ok := f.LowerBoundDetector.(utils.Resetter); ok {
+		resetter.Reset()
+	}
+}
+
 var _ LowerBoundDetector = (*FixedBoundDetector)(nil)
 var _ LowerBoundDetector = (*HeadBoundDetector)(nil)
 var _ LowerBoundDetector = (*typeFilter)(nil)
+var _ utils.Resetter = (*typeFilter)(nil)

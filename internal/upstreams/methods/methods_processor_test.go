@@ -231,3 +231,47 @@ func TestGenericMethodsProcessorPublishesNothingUntilSomeDetectorAnswers(t *test
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+func TestGenericMethodsProcessorDetectOnceUnionsDetectors(t *testing.T) {
+	first := &scriptedDetector{rounds: []mapset.Set[string]{mapset.NewThreadUnsafeSet("trace_block")}}
+	second := &scriptedDetector{rounds: []mapset.Set[string]{mapset.NewThreadUnsafeSet("debug_traceCall")}}
+	processor := methods.NewGenericMethodsProcessor(
+		context.Background(), "upstream-1", []methods.MethodsDetector{first, second}, time.Hour,
+	)
+
+	unsupported, answered := processor.DetectOnce(context.Background())
+
+	assert.True(t, answered)
+	assert.True(t, mapset.NewThreadUnsafeSet("trace_block", "debug_traceCall").Equal(unsupported))
+	assert.False(t, processor.Running(), "a one-shot detection starts nothing")
+}
+
+func TestGenericMethodsProcessorDetectOnceWithoutAnAnswer(t *testing.T) {
+	silent := &scriptedDetector{rounds: []mapset.Set[string]{nil}}
+	processor := methods.NewGenericMethodsProcessor(context.Background(), "upstream-1", []methods.MethodsDetector{silent}, time.Hour)
+
+	_, answered := processor.DetectOnce(context.Background())
+
+	assert.False(t, answered)
+}
+
+func TestGenericMethodsProcessorDetectOnceEmptyAnswerIsAnAnswer(t *testing.T) {
+	complete := &scriptedDetector{rounds: []mapset.Set[string]{mapset.NewThreadUnsafeSet[string]()}}
+	processor := methods.NewGenericMethodsProcessor(context.Background(), "upstream-1", []methods.MethodsDetector{complete}, time.Hour)
+
+	unsupported, answered := processor.DetectOnce(context.Background())
+
+	assert.True(t, answered)
+	assert.True(t, unsupported.IsEmpty())
+}
+
+func TestGenericMethodsProcessorDetectOnceHasNoAnswerOnACancelledContext(t *testing.T) {
+	detector := &scriptedDetector{rounds: []mapset.Set[string]{mapset.NewThreadUnsafeSet("trace_block")}}
+	processor := methods.NewGenericMethodsProcessor(context.Background(), "upstream-1", []methods.MethodsDetector{detector}, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, answered := processor.DetectOnce(ctx)
+
+	assert.False(t, answered)
+}

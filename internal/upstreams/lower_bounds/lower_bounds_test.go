@@ -373,3 +373,15 @@ func TestFixedBoundIsFlatWhateverTheSpeed(t *testing.T) {
 		assert.Equal(t, int64(5_000), lb.PredictNextBound(protocol.StateBound, 3600), "after %d points", i+1)
 	}
 }
+
+func TestLowerBoundsResetForgetsEveryType(t *testing.T) {
+	bounds := lower_bounds.NewLowerBounds(1)
+	bounds.UpdateBound(protocol.NewLowerBoundDataNow(100, protocol.StateBound))
+	bounds.UpdateBound(protocol.NewLowerBoundDataNow(200, protocol.BlockBound))
+
+	bounds.Reset()
+
+	assertNoLastBound(t, bounds, protocol.StateBound)
+	assertNoLastBound(t, bounds, protocol.BlockBound)
+	assert.Equal(t, int64(0), bounds.PredictNextBound(protocol.StateBound, 0))
+}

@@ -170,3 +170,19 @@ func TestMethodsRuleBuildsWithoutAConfig(t *testing.T) {
 	require.Len(t, change.later, 1)
 	assert.Equal(t, time.Duration(0), change.later[0].after)
 }
+
+func TestMethodsRuleResetForgetsBansAndDetection(t *testing.T) {
+	rule := newTestMethodsRule(t, &config.MethodsConfig{BanDuration: banDuration})
+	state := testUpstreamState()
+	state = rule.ban(state, banEvent("eth_call")).state
+	state = rule.detected(state, detectedEvent("eth_getLogs")).state
+	require.False(t, rule.build().HasMethod("eth_call"))
+	require.False(t, rule.build().HasMethod("eth_getLogs"))
+
+	rule.Reset()
+
+	assert.True(t, rule.build().HasMethod("eth_call"))
+	assert.True(t, rule.build().HasMethod("eth_getLogs"))
+	assert.False(t, rule.unban(state, unbanEvent("eth_call")).changed,
+		"an unban armed before the reset finds nothing to lift")
+}

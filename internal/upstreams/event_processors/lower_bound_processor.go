@@ -25,6 +25,13 @@ func (b *GenericLowerBoundEventProcessor) PredictLowerBound(boundType protocol.L
 	return b.lowerBoundProcessor.PredictLowerBound(boundType, timeOffset)
 }
 
+// Reset makes the lower-bound processor forget the bounds of the node it has been tracking.
+func (b *GenericLowerBoundEventProcessor) Reset() {
+	if resetter, ok := b.lowerBoundProcessor.(utils.Resetter); ok {
+		resetter.Reset()
+	}
+}
+
 func (b *GenericLowerBoundEventProcessor) Type() EventProcessorType {
 	return LowerBoundEventProcessorType
 }
@@ -84,3 +91,4 @@ func NewGenericLowerBoundEventProcessor(
 }
 
 var _ LowerBoundEventProcessor = (*GenericLowerBoundEventProcessor)(nil)
+var _ utils.Resetter = (*GenericLowerBoundEventProcessor)(nil)

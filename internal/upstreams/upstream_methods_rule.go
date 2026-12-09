@@ -44,6 +44,13 @@ func newMethodsRule(
 	}
 }
 
+// Reset forgets every ban and what method detection found missing. An unban that a ban
+// armed earlier still arrives, and finds nothing to lift.
+func (m *methodsRule) Reset() {
+	m.banned = mapset.NewThreadUnsafeSet[string]()
+	m.unsupported = mapset.NewThreadUnsafeSet[string]()
+}
+
 // ban takes a method away for BanDuration: it asks to get the unban back after that long.
 func (m *methodsRule) ban(state protocol.UpstreamState, event *protocol.BanMethodUpstreamStateEvent) stateChange {
 	// A ban the config enables away is not worth recording: it would leave the method

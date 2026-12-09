@@ -286,3 +286,25 @@ func stateEventTypesDeclaredInProtocol(t *testing.T) []string {
 	slices.Sort(names)
 	return names
 }
+
+func TestReducerResetCallsEveryResetter(t *testing.T) {
+	reducer := newTestReducer(t)
+	state := reducer.apply(testUpstreamState(), &protocol.StatusUpstreamStateEvent{Status: protocol.Syncing}).state
+	state = reducer.apply(state, &protocol.BanMethodUpstreamStateEvent{Method: "eth_call"}).state
+	require.Equal(t, needs(), reducer.conditions())
+
+	reducer.reset()
+
+	assert.Equal(t, needs(syncedCondition), reducer.conditions(), "the availability rule forgot the verdict")
+	assert.False(t, reducer.apply(state, &protocol.UnbanMethodUpstreamStateEvent{Method: "eth_call"}).changed,
+		"the methods rule forgot the ban")
+}
+
+func TestReducerResetLeavesAdmissionAlone(t *testing.T) {
+	reducer := newTestReducer(t)
+	reducer.apply(testUpstreamState(), &protocol.ValidUpstreamStateEvent{})
+
+	reducer.reset()
+
+	assert.True(t, reducer.admitted)
+}

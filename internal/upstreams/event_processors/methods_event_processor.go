@@ -51,6 +51,16 @@ func (m *MethodsEventProcessor) Running() bool {
 	return m.lifecycle.Running()
 }
 
+// CheckOnce detects the unsupported methods once. Without an answer from any detector it
+// returns nothing, which leaves the upstream with the full method set of its spec.
+func (m *MethodsEventProcessor) CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
+	unsupported, answered := m.methodsProcessor.DetectOnce(ctx)
+	if !answered {
+		return nil
+	}
+	return []protocol.AbstractUpstreamStateEvent{&protocol.UnsupportedMethodsUpstreamStateEvent{Methods: unsupported}}
+}
+
 func (m *MethodsEventProcessor) SetEmitter(emitter Emitter) {
 	m.emitter = emitter
 }
@@ -76,3 +86,4 @@ func NewMethodsEventProcessor(
 }
 
 var _ UpstreamStateEventProcessor = (*MethodsEventProcessor)(nil)
+var _ AdmissionCheck = (*MethodsEventProcessor)(nil)

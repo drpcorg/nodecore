@@ -24,6 +24,10 @@ const DetectionInterval = time.Hour
 type MethodsProcessor interface {
 	utils.Lifecycle
 	Subscribe(name string) *utils.Subscription[mapset.Set[string]]
+	// DetectOnce runs every detector once and returns the merged unsupported set. answered
+	// is false when no detector has an answer, and the set means nothing then. It starts
+	// nothing and publishes nothing.
+	DetectOnce(ctx context.Context) (unsupported mapset.Set[string], answered bool)
 }
 
 type GenericMethodsProcessor struct {
@@ -91,6 +95,16 @@ func (m *GenericMethodsProcessor) Running() bool {
 
 func (m *GenericMethodsProcessor) Subscribe(name string) *utils.Subscription[mapset.Set[string]] {
 	return m.subManager.Subscribe(name)
+}
+
+// DetectOnce is one round with no history: a detector that cannot answer contributes
+// nothing. A cancelled context is no answer, since the detectors' requests were aborted.
+func (m *GenericMethodsProcessor) DetectOnce(ctx context.Context) (mapset.Set[string], bool) {
+	unsupported, answered := m.detect(ctx, make([]mapset.Set[string], len(m.detectors)))
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	return unsupported, answered
 }
 
 // detectAndPublish runs one round and publishes the merged verdict only when it differs

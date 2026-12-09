@@ -22,7 +22,7 @@ func startTestPipelineOn(
 	pauseHead bool,
 ) (*upstreamStatePipeline, *utils.Subscription[protocol.UpstreamEvent]) {
 	t.Helper()
-	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(pauseHead))
+	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(pauseHead), false)
 	sub := pipeline.subscribe(t.Name())
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -98,24 +98,9 @@ func TestPipelineStopsProcessorsBeforeAnnouncingRemoval(t *testing.T) {
 	assert.Equal(t, []event_processors.EventProcessorType{event_processors.SettingsValidatorProcessorType}, runningProcessors(stubs))
 }
 
-func TestPipelineStoresWhileOutAndPublishesOnReturn(t *testing.T) {
-	pipeline, _, sub := startTestPipeline(t, newTestReducer(t), true)
-
-	pipeline.emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
-	require.Eventually(t, func() bool {
-		return pipeline.state().Status == protocol.Unavailable
-	}, time.Second, 5*time.Millisecond, "the state is stored while the upstream is out")
-	noEvent(t, sub)
-
-	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
-	validEvent, ok := nextEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
-	require.True(t, ok)
-	assert.Equal(t, protocol.Unavailable, validEvent.State.Status)
-}
-
 func TestPipelineStartsNothingOnACancelledContext(t *testing.T) {
 	aggregator, stubs := newStubAggregator()
-	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), newTestReducer(t), aggregator, newProcessorRequirements(true))
+	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), newTestReducer(t), aggregator, newProcessorRequirements(true), false)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -136,7 +121,7 @@ func TestPipelineActsOnNoEventOnceTheContextIsCancelled(t *testing.T) {
 			}),
 		}}
 		aggregator, stubs := newStubAggregator()
-		pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(true))
+		pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(true), false)
 		pipeline.emit(&protocol.HeadUpstreamStateEvent{})
 		pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 

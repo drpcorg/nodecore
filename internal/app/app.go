@@ -80,6 +80,7 @@ func NewApp(ctx context.Context, appConfig *config.AppConfig, hups <-chan os.Sig
 		rateLimitBudgetRegistry,
 		appConfig.ServerConfig.TorUrl,
 		compatibleClients,
+		appConfig.UpstreamConfig.Mode.IsProvider(),
 	)
 	upstreamSupervisor := upstreams.NewGenericUpstreamSupervisor(
 		ctx,

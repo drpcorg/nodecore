@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -143,3 +144,4 @@ func (e *EvmProofLowerBoundDetector) hasProof(ctx context.Context, height int64)
 }
 
 var _ lower_bounds.LowerBoundDetector = (*EvmProofLowerBoundDetector)(nil)
+var _ utils.Resetter = (*EvmProofLowerBoundDetector)(nil)

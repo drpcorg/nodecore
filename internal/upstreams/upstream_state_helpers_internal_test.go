@@ -1,6 +1,7 @@
 package upstreams
 
 import (
+	"context"
 	"slices"
 	"sync/atomic"
 
@@ -29,6 +30,7 @@ type processorStub struct {
 	running       atomic.Bool
 	starts        atomic.Int32
 	stops         atomic.Int32
+	resets        atomic.Int32
 	emitter       event_processors.Emitter
 	// onStart runs on every real start, with the emitter the stub was given
 	onStart func(emit event_processors.Emitter)
@@ -54,6 +56,11 @@ func (p *processorStub) Stop() {
 	}
 }
 
+// Reset makes every stub a utils.Resetter, so a test can count the resets.
+func (p *processorStub) Reset() {
+	p.resets.Add(1)
+}
+
 func (p *processorStub) Running() bool {
 	return p.running.Load()
 }
@@ -76,6 +83,42 @@ func newStubAggregator() (*event_processors.UpstreamProcessorAggregator, map[eve
 		processors = append(processors, stub)
 	}
 	return event_processors.NewUpstreamProcessorAggregator(processors), stubs
+}
+
+// roundStub is a processor stub that takes part in the admission round.
+type roundStub struct {
+	*processorStub
+	calls atomic.Int32
+	check func(ctx context.Context) []protocol.AbstractUpstreamStateEvent
+}
+
+func (r *roundStub) CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
+	r.calls.Add(1)
+	if r.check == nil {
+		return nil
+	}
+	return r.check(ctx)
+}
+
+// newRoundAggregator is newStubAggregator with the health stub replaced by one that takes
+// part in the admission round with the given check.
+func newRoundAggregator(
+	check func(ctx context.Context) []protocol.AbstractUpstreamStateEvent,
+) (*event_processors.UpstreamProcessorAggregator, map[event_processors.EventProcessorType]*processorStub, *roundStub) {
+	stubs := make(map[event_processors.EventProcessorType]*processorStub, len(allProcessors))
+	processors := make([]event_processors.UpstreamStateEventProcessor, 0, len(allProcessors))
+	var health *roundStub
+	for _, processorType := range allProcessors {
+		stub := newProcessorStub(processorType)
+		stubs[processorType] = stub
+		if processorType == event_processors.HealthValidatorProcessorType {
+			health = &roundStub{processorStub: stub, check: check}
+			processors = append(processors, health)
+			continue
+		}
+		processors = append(processors, stub)
+	}
+	return event_processors.NewUpstreamProcessorAggregator(processors), stubs, health
 }
 
 func runningProcessors(stubs map[event_processors.EventProcessorType]*processorStub) []event_processors.EventProcessorType {

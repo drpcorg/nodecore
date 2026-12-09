@@ -30,3 +30,27 @@ func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
 	}
 	assert.Equal(t, int64(5), processor.PredictLowerBound(protocol.StateBound, 0))
 }
+
+type resetCountingDetector struct {
+	FixedBoundDetector
+	resets int
+}
+
+func (r *resetCountingDetector) Reset() {
+	r.resets++
+}
+
+func TestTypeFilterForwardsReset(t *testing.T) {
+	wrapped := &resetCountingDetector{}
+	filter := &typeFilter{LowerBoundDetector: wrapped, types: []protocol.LowerBoundType{protocol.StateBound}}
+
+	filter.Reset()
+
+	assert.Equal(t, 1, wrapped.resets)
+}
+
+func TestTypeFilterResetToleratesADetectorWithoutMemory(t *testing.T) {
+	filter := &typeFilter{LowerBoundDetector: NewFixedBoundDetector(protocol.StateBound, 5)}
+
+	assert.NotPanics(t, filter.Reset)
+}

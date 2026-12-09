@@ -8,17 +8,28 @@ type availabilityRule struct {
 	// syncingLag is the chain's threshold; 0 turns the lag part of the rule off
 	syncingLag int64
 
+	// initialStatus is what the probes are taken to say before their first verdict
+	initialStatus protocol.AvailabilityStatus
+
 	// probeStatus is the last verdict of the health probes. It is kept apart from the
 	// published status because only the derived one is of interest to consumers.
 	probeStatus protocol.AvailabilityStatus
 	headLag     int64
 }
 
-func newAvailabilityRule(probeStatus protocol.AvailabilityStatus, syncingLag int64) *availabilityRule {
+func newAvailabilityRule(initialStatus protocol.AvailabilityStatus, syncingLag int64) *availabilityRule {
 	return &availabilityRule{
-		syncingLag:  syncingLag,
-		probeStatus: probeStatus,
+		syncingLag:    syncingLag,
+		initialStatus: initialStatus,
+		probeStatus:   initialStatus,
 	}
+}
+
+// Reset forgets the last verdict and the head lag: the rule is back to what it was before
+// the probes said anything.
+func (a *availabilityRule) Reset() {
+	a.probeStatus = a.initialStatus
+	a.headLag = 0
 }
 
 func (a *availabilityRule) probeVerdict(state protocol.UpstreamState, event *protocol.StatusUpstreamStateEvent) stateChange {
