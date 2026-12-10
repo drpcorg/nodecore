@@ -182,3 +182,38 @@ func TestHandlersWithoutMemoryAskForNothingLater(t *testing.T) {
 		assert.Empty(t, change.later)
 	}
 }
+
+// A live bound from a failed request only raises; the next detected bound replaces it, lower or not.
+func TestLowerBoundChangedLiveIsProvisional(t *testing.T) {
+	apply := func(state protocol.UpstreamState, data protocol.LowerBoundData) protocol.UpstreamState {
+		return lowerBoundChanged(state, &protocol.LowerBoundUpstreamStateEvent{Data: data}).state
+	}
+	boundOf := func(state protocol.UpstreamState) protocol.LowerBoundData {
+		bound, _ := state.LowerBoundsInfo.GetLowerBound(protocol.StateBound)
+		return bound
+	}
+	live := func(bound, ts int64) protocol.LowerBoundData {
+		data := protocol.NewLowerBoundData(bound, ts, protocol.StateBound)
+		data.Kind = protocol.LowerBoundLive
+		return data
+	}
+	state := testUpstreamState()
+	state.HeadData = protocol.NewBlockWithHeight(10_000)
+	state = apply(state, protocol.NewLowerBoundData(1000, 100, protocol.StateBound))
+
+	state = apply(state, live(900, 101))
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "a live bound never lowers")
+
+	state = apply(state, live(5000, 102))
+	assert.Equal(t, int64(5000), boundOf(state).Bound, "a live bound raises")
+
+	state = apply(state, live(4000, 103))
+	assert.Equal(t, int64(5000), boundOf(state).Bound, "a lower live bound is ignored")
+
+	state = apply(state, protocol.NewLowerBoundData(1000, 104, protocol.StateBound))
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "the next detected bound replaces a live one")
+	assert.Equal(t, protocol.LowerBoundDetected, boundOf(state).Kind)
+
+	state = apply(state, protocol.NewLowerBoundData(800, 105, protocol.StateBound))
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "a lower detected bound is still ignored")
+}

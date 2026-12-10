@@ -71,6 +71,8 @@ const (
 	LowerBoundFixed
 	// LowerBoundHead is configured as head - N; it follows the head.
 	LowerBoundHead
+	// LowerBoundLive comes from a failed request; the next detected bound replaces it.
+	LowerBoundLive
 )
 
 type LowerBoundData struct {
