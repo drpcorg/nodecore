@@ -189,11 +189,13 @@ Before an upstream is admitted, nodecore runs the checks that are enabled for it
 - **What is not part of the round.** The head, the finalized and safe blocks, the capabilities and the lower bounds. Their tracking starts when the upstream is admitted, so it is first published without a head.
 - **Disabled checks are skipped.** With none of the three enabled the upstream is admitted at once, with status `Available`, every method of the chain's spec and only the labels from the config. In `default` mode label and method detection are off unless enabled, so the round is at most a health check there, and on the chains whose health validators are off by default (EVM among them) it has nothing to do.
 
-The periodic checks start at admission and repeat the round's requests once; their answers equal what is already published.
+The periodic checks start at admission and repeat the round's requests once. Normally their answers equal what is already published. A check that fails on that pass can change it until its next run: a method detector that does not answer no longer removes the methods it removed in the round, and a failed archive probe reports `archive=false`.
 
 ### A returning upstream starts from scratch
 
-An upstream that was removed and later passes validation again is treated as one that is seen for the first time. Before its admission round, everything nodecore had learned about the node is forgotten: detected labels, lower bounds, the finalized and safe block, capabilities, banned and unsupported methods. A node that was re-synced or replaced behind the same URL is therefore tracked from its real values. The round then fills the state again, so the upstream is published with a checked status, labels and method set; the lower bounds follow after their usual detection delay.
+An upstream that was removed and later passes validation again does not keep the state it was removed with. Before its admission round the published state goes back to the initial one: the labels from the config only, no lower bounds, no finalized or safe block, no capabilities, no banned methods, the full method set. The checks that never accept a lower value (the lower bounds, the finalized and safe block) start over as well, so a node that was re-synced or replaced behind the same URL is tracked from its real values. The round then fills the state again with the results of the checks that are enabled, exactly as at startup; the lower bounds follow after their usual detection delay.
+
+Not everything nodecore knows about the node's software is forgotten. For example, whether an EVM node serves `eth_capabilities` is asked again only once an hour, so after a node is replaced its lower bounds can be found the slower way for up to that long.
 
 ## compatible-clients
 

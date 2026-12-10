@@ -32,8 +32,9 @@ published on the return is the state of the node that was removed.
    results. This holds in every mode; no mode or option selects it.
 2. The status starts `Unavailable`. An upstream that has no health validator starts `Available`,
    because nothing could ever move it out of `Unavailable`.
-3. An upstream that comes back after a removal starts from scratch: its state and everything
-   that remembers the node are reset, and the round fills the state again.
+3. An upstream that comes back after a removal starts from scratch: its state and the memory
+   that would reject the node's real values are reset (the non-goals list what is kept), and
+   the round fills the state again with the results of the enabled checks.
 4. A returning upstream goes through the same steps as one that starts for the first time,
    through the same code.
 
@@ -149,8 +150,8 @@ empty method on every detector that remembers nothing).
 
 The loop handles a `Valid` for an upstream that is out in four steps:
 
-1. **Reset.** The rules forget, every processor that holds memory forgets, the stored state goes
-   back to the initial one.
+1. **Reset.** The rules forget, every holder of section 2 forgets, the stored state goes back to
+   the initial one. The memory listed in the non-goals is kept.
 2. **Round.** The health, labels and methods checks that are enabled for the upstream run once,
    concurrently. Their results go through the existing handlers into the state. The upstream is
    still out, so nothing is published. With none enabled the round returns at once.
@@ -371,8 +372,11 @@ What follows from the order of events:
   `Unavailable` and the upstream is published so; a labels detector that fails adds nothing or
   the label its failure maps to (the archive detector answers `archive=false`); a methods
   processor without an answer leaves the full spec.
-- **The processors that start at admission repeat the round's requests once.** Their answers
-  equal what the rules and the state already hold, so nothing is published twice.
+- **The processors that start at admission repeat the round's requests once.** Normally their
+  answers equal what the rules and the state already hold, and nothing is published twice. Not
+  always: the methods processor's `latest` lives in a run, so its first pass does not have the
+  round's answers, and a detector that fails on that pass drops its contribution until its next
+  detection; the archive detector answers `archive=false` when its probe fails.
 
 ## What an observer sees differently
 
@@ -389,10 +393,11 @@ In every mode, at every admission:
 
 For an upstream that returns after a removal:
 
-- It is published with its initial state plus the round's results: config labels and the
-  detected ones, a checked status, the method set without the unsupported methods; no lower
-  bounds, no blocks, no capabilities, no bans. Before this design it was published with
-  everything it had when it was removed.
+- It is published with its initial state plus the results of the checks that are enabled:
+  config labels and the detected ones, the health verdict, the method set without the
+  unsupported methods; no lower bounds, no blocks, no capabilities, no bans. With no check
+  enabled it is the initial state alone. Before this design it was published with everything it
+  had when it was removed.
 - A node that comes back with a lower finalized block or a lower bound is tracked from its real
   values.
 - An unban timer armed before the removal still fires, and lifts nothing: it belongs to an
