@@ -334,3 +334,52 @@ func TestMethodProbeDetectorReannouncesMethodOnceProven(t *testing.T) {
 	require.NotNil(t, second)
 	assert.True(t, second.IsEmpty(), "a params complaint is proof the method exists; got %v", second.ToSlice())
 }
+
+// After a reset the detector knows nothing about the node: a probe without an answer no
+// longer falls back to what an earlier node answered.
+func TestMethodProbeDetectorResetForgetsTheRetainedAnswers(t *testing.T) {
+	connector := mocks.NewConnectorMock()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(requestFor("trace_callMany"))).
+		Return(protocol.NewReplyError("1", protocol.ResponseErrorWithMessage("Method not found"), protocol.JsonRpc, protocol.TotalFailure)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(requestFor("trace_callMany"))).
+		Return(protocol.NewReplyError("1", protocol.ResponseErrorWithMessage("connection reset by peer"), protocol.JsonRpc, protocol.TotalFailure)).
+		Once()
+
+	detector := evm_methods.NewMethodProbeDetector(
+		"upstream-1", chains.ETHEREUM, connector, time.Second,
+		mapset.NewThreadUnsafeSet[string]("trace_callMany"),
+	)
+	require.False(t, detector.DetectUnsupported(context.Background()).IsEmpty())
+
+	detector.Reset()
+
+	assert.Nil(t, detector.DetectUnsupported(context.Background()),
+		"nothing is known about the node after a reset, so an unanswered probe gives no verdict")
+}
+
+// A round whose context was cancelled is no verdict: Stop does not wait for it, so it can
+// end after a Reset, and what it learned belongs to the node from before the reset.
+func TestMethodProbeDetectorCancelledRoundLearnsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	connector := mocks.NewConnectorMock()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(requestFor("trace_callMany"))).
+		Run(func(_ mock.Arguments) { cancel() }).
+		Return(protocol.NewReplyError("1", protocol.ResponseErrorWithMessage("Method not found"), protocol.JsonRpc, protocol.TotalFailure)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(requestFor("trace_callMany"))).
+		Return(protocol.NewReplyError("1", protocol.ResponseErrorWithMessage("connection reset by peer"), protocol.JsonRpc, protocol.TotalFailure)).
+		Once()
+
+	detector := evm_methods.NewMethodProbeDetector(
+		"upstream-1", chains.ETHEREUM, connector, time.Second,
+		mapset.NewThreadUnsafeSet[string]("trace_callMany"),
+	)
+
+	assert.Nil(t, detector.DetectUnsupported(ctx), "a cancelled round has no verdict")
+	assert.Nil(t, detector.DetectUnsupported(context.Background()), "and it left nothing behind")
+}

@@ -186,3 +186,28 @@ func TestMethodsRuleResetForgetsBansAndDetection(t *testing.T) {
 	assert.False(t, rule.unban(state, unbanEvent("eth_call")).changed,
 		"an unban armed before the reset finds nothing to lift")
 }
+
+// Without the generation the first ban's unban, which no reset can cancel, would lift the ban
+// made after the reset before its time.
+func TestMethodsRuleUnbanArmedBeforeAResetDoesNotLiftANewBan(t *testing.T) {
+	rule := newTestMethodsRule(t, &config.MethodsConfig{BanDuration: banDuration})
+	first := rule.ban(testUpstreamState(), banEvent("eth_call"))
+	require.Len(t, first.later, 1)
+	oldUnban := first.later[0].event.(*protocol.UnbanMethodUpstreamStateEvent)
+
+	rule.Reset()
+	second := rule.ban(testUpstreamState(), banEvent("eth_call"))
+	require.True(t, second.changed)
+	require.Len(t, second.later, 1)
+	newUnban := second.later[0].event.(*protocol.UnbanMethodUpstreamStateEvent)
+
+	stale := rule.unban(second.state, oldUnban)
+
+	assert.False(t, stale.changed, "an unban of a ban made before the reset lifts nothing")
+	assert.False(t, rule.build().HasMethod("eth_call"))
+
+	own := rule.unban(second.state, newUnban)
+
+	assert.True(t, own.changed, "the new ban's own unban lifts it")
+	assert.True(t, supports(own, "eth_call"))
+}

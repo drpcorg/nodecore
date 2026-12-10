@@ -97,6 +97,16 @@ func (m *GenericMethodsProcessor) Subscribe(name string) *utils.Subscription[map
 	return m.subManager.Subscribe(name)
 }
 
+// Reset tells the detectors that remember something about the node to forget it. The
+// processor itself keeps nothing between runs.
+func (m *GenericMethodsProcessor) Reset() {
+	for _, detector := range m.detectors {
+		if resetter, ok := detector.(utils.Resetter); ok {
+			resetter.Reset()
+		}
+	}
+}
+
 // DetectOnce is one round with no history: a detector that cannot answer contributes
 // nothing. A cancelled context is no answer, since the detectors' requests were aborted.
 func (m *GenericMethodsProcessor) DetectOnce(ctx context.Context) (mapset.Set[string], bool) {
@@ -180,3 +190,4 @@ func (m *GenericMethodsProcessor) detect(ctx context.Context, latest []mapset.Se
 }
 
 var _ MethodsProcessor = (*GenericMethodsProcessor)(nil)
+var _ utils.Resetter = (*GenericMethodsProcessor)(nil)

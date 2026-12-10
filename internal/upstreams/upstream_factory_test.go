@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/config"
+	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/nodecore/internal/upstreams/chains_specific/aptos_specific"
 	"github.com/drpcorg/nodecore/internal/upstreams/chains_specific/cosmos_specific"
 	"github.com/drpcorg/nodecore/internal/upstreams/chains_specific/evm_specific"
@@ -14,6 +15,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/ws"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -141,4 +143,54 @@ func TestNewWsProtocolPicksTheDialectByChainType(t *testing.T) {
 	assert.IsType(t, &ws.ChannelWsProtocol{}, newWsProtocol("id", chains.GetChain("celestia")))
 	assert.IsType(t, &ws.ChannelWsProtocol{}, newWsProtocol("id", chains.GetChain("celestia-mocha")))
 	assert.IsType(t, &ws.JsonRpcWsProtocol{}, newWsProtocol("id", chains.GetChain("ethereum")))
+}
+
+// The factory is what carries the mode's flag from the app to every upstream. The flag shows
+// in the status an upstream is built with: with the admission round and a health validator it
+// is Unavailable until the round has checked it.
+func TestGenericUpstreamFactoryCreatePassesTheAdmissionRoundToTheUpstream(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+
+	tests := []struct {
+		name           string
+		admissionRound bool
+		expected       protocol.AvailabilityStatus
+	}{
+		{name: "with the admission round", admissionRound: true, expected: protocol.Unavailable},
+		{name: "without the admission round", admissionRound: false, expected: protocol.Available},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			factory := NewGenericUpstreamFactory(nil, nil, nil, "", nil, test.admissionRound)
+			conf := &config.Upstream{
+				Id:            "u1",
+				ChainName:     "ethereum",
+				HeadConnector: "json-rpc",
+				PollInterval:  time.Second,
+				Connectors:    []*config.ApiConnectorConfig{{Type: "json-rpc", Url: "http://localhost:8545"}},
+				Methods:       &config.MethodsConfig{BanDuration: time.Minute},
+				Options: &chains.Options{
+					InternalTimeout:             time.Second,
+					ValidationInterval:          time.Second,
+					DisableValidation:           new(false),
+					DisableChainValidation:      new(true),
+					DisableSettingsValidation:   new(true),
+					DisableHealthValidation:     new(false),
+					DisableLowerBoundsDetection: new(true),
+					DisableLabelsDetection:      new(true),
+					DisableMethodsDetection:     new(true),
+					ValidateSyncing:             new(true),
+					ValidatePeers:               new(false),
+					ValidateCallLimit:           new(false),
+				},
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+
+			upstream, err := factory.Create(ctx, conf, nil, 0)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, upstream.GetUpstreamState().Status)
+		})
+	}
 }

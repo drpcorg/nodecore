@@ -23,6 +23,10 @@ type methodsRule struct {
 	// ban took away, never a method the node structurally lacks.
 	banned      mapset.Set[string]
 	unsupported mapset.Set[string]
+
+	// generation counts the resets. An unban is a timer that nothing can cancel, so it
+	// carries the generation its ban was made in, and one from before a reset is ignored.
+	generation uint64
 }
 
 // newMethodsRule tolerates a nil config: it is then an empty one.
@@ -45,10 +49,12 @@ func newMethodsRule(
 }
 
 // Reset forgets every ban and what method detection found missing. An unban that a ban
-// armed earlier still arrives, and finds nothing to lift.
+// armed earlier still arrives; the new generation makes it lift nothing, not even a ban of
+// the same method made after the reset.
 func (m *methodsRule) Reset() {
 	m.banned = mapset.NewThreadUnsafeSet[string]()
 	m.unsupported = mapset.NewThreadUnsafeSet[string]()
+	m.generation++
 }
 
 // ban takes a method away for BanDuration: it asks to get the unban back after that long.
@@ -67,13 +73,13 @@ func (m *methodsRule) ban(state protocol.UpstreamState, event *protocol.BanMetho
 	change := stateChanged(state)
 	change.later = []delayedEvent{{
 		after: m.config.BanDuration,
-		event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method},
+		event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method, Generation: m.generation},
 	}}
 	return change
 }
 
 func (m *methodsRule) unban(state protocol.UpstreamState, event *protocol.UnbanMethodUpstreamStateEvent) stateChange {
-	if !m.banned.ContainsOne(event.Method) {
+	if event.Generation != m.generation || !m.banned.ContainsOne(event.Method) {
 		return stateUnchanged(state)
 	}
 	log.Warn().Msgf("the method %s has been unbanned on upstream %s", event.Method, m.upstreamId)

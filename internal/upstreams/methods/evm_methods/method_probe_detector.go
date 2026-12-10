@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/methods"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -48,11 +49,10 @@ type MethodProbeDetector struct {
 	// only the three and silently restore whatever the five had established.
 	//
 	// knownMu guards it because this detector outlives a single processor run. Rounds within
-	// one run cannot overlap, but the instance is reused across stops and starts of its
-	// processor, and GenericLifecycle.Stop() only cancels the context without waiting for
-	// the round in flight - cancelling aborts the probe calls, yet the merge below still
-	// runs - while Start() spawns the next round immediately. Two goroutines writing a plain map is a
-	// fatal throw rather than a recoverable panic, so the lock is worth its cost of once
+	// one run cannot overlap, but GenericLifecycle.Stop() only cancels the context without
+	// waiting for the round in flight, so that round can still be finishing while a Reset
+	// or the next run's first round touches the map. Two goroutines writing a plain map is
+	// a fatal throw rather than a recoverable panic, so the lock is worth its cost of once
 	// per round.
 	knownMu sync.Mutex
 	known   map[string]protocol.MethodAvailability
@@ -102,6 +102,14 @@ func (m *MethodProbeDetector) DetectUnsupported(ctx context.Context) mapset.Set[
 	m.knownMu.Lock()
 	defer m.knownMu.Unlock()
 
+	// A cancelled round has no verdict. Its run is stopped, and a stopped run may already
+	// have been followed by a Reset: merging would bring back the answers of the node from
+	// before it. The check is under the lock Reset takes, so the merge of a round that was
+	// not cancelled always lands before a later Reset, which then clears it.
+	if ctx.Err() != nil {
+		return nil
+	}
+
 	// Merge only conclusive answers, so an inconclusive probe leaves the previous answer
 	// for that method in place.
 	for index, method := range probes {
@@ -129,6 +137,13 @@ func (m *MethodProbeDetector) DetectUnsupported(ctx context.Context) mapset.Set[
 	return unsupported
 }
 
+// Reset forgets every answer, so the next round starts with nothing known about the node.
+func (m *MethodProbeDetector) Reset() {
+	m.knownMu.Lock()
+	defer m.knownMu.Unlock()
+	clear(m.known)
+}
+
 // probe calls the method with empty params and reports what the answer says about its
 // existence. A successful response proves the method is there; an error is classified, and
 // anything short of a definite "not available" leaves the method alone.
@@ -151,3 +166,4 @@ func (m *MethodProbeDetector) probe(ctx context.Context, method string) protocol
 }
 
 var _ methods.MethodsDetector = (*MethodProbeDetector)(nil)
+var _ utils.Resetter = (*MethodProbeDetector)(nil)

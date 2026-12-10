@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09
 **Branch:** `provider_mode`
-**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2).
+**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2). Revised 2026-12-10 after a review: an unban carries the generation of its ban, so one armed before a reset lifts nothing, and `MethodProbeDetector.known` is reset (section 2).
 
 ## Problem
 
@@ -51,7 +51,7 @@ published on the return is the state of the node that was removed.
   earlier than today.
 - `default` and `strict` get no round. Of this design they get only the reset.
 - What a detector knows about the node's software is not reset: the EVM bound detector's
-  state-override and bare-header findings and its capability memory, `MethodProbeDetector.known`,
+  state-override and bare-header findings and its capability memory,
   the call counters and cached verdicts of the Erigon and log-index validators, the Aztec tips
   resolver, the Solana height estimate. The next answer overwrites each of them. The two
   validators are settings validators: they keep running while the upstream is out, and
@@ -177,7 +177,7 @@ Who implements it:
 | Holder | What `Reset` clears |
 |---|---|
 | `availabilityRule` | the probe status goes back to the initial one, the head lag to 0 |
-| `methodsRule` | `banned` and `unsupported` |
+| `methodsRule` | `banned` and `unsupported`; it also moves to the next generation (below) |
 | `GenericLowerBoundEventProcessor` | forwards to its lower-bound processor |
 | `GenericLowerBoundProcessor` | its `LowerBounds`; forwards to every detector that is a `Resetter` |
 | `LowerBounds` | the history and coefficients of every bound type |
@@ -188,6 +188,23 @@ Who implements it:
 | `LabelsEventProcessor` | forwards to its labels processor |
 | `GenericLabelsProcessor` | nothing of its own; forwards to every detector that is a `Resetter` |
 | `EthHLTxLabelsDetector` | its count of calls, so the next call scans |
+| `MethodsEventProcessor` | forwards to its methods processor |
+| `GenericMethodsProcessor` | nothing of its own; forwards to every detector that is a `Resetter` |
+| `MethodProbeDetector` | `known`, the last conclusive answer per probed method |
+
+An unban is a timer that nothing can cancel, so a reset cannot take it back. The methods rule
+counts its resets in `generation`, every unban carries the generation its ban was made in, and
+an unban of another generation is ignored. Without it the unban of a ban from before the reset
+lifts a ban of the same method made after it, and since every early unban is followed by a new
+ban with a timer of its own, the bans of that method stay cut short for as long as the method
+keeps being requested.
+
+`MethodProbeDetector` keeps, per method, the last answer a probe gave, and falls back to it when
+a probe has no answer. After a return that answer can belong to another node, and in `provider`
+mode the round would put it into the first published state. A round whose context is cancelled
+merges nothing, for the reason a cancelled lower-bound detection is dropped; the check sits
+under the lock `Reset` takes, so a round that was not cancelled always merges before a later
+reset.
 
 A detector that embeds `*LowerBoundSearchCalculator` (EVM, EVM proof, Cosmos, Cosmos gRPC, Sui,
 Polkadot, Tron, Tron gRPC) gets `Reset` by promotion and needs no code.
@@ -369,8 +386,8 @@ In every mode, for an upstream that returns after a removal:
 - In `default` and `strict` an upstream that was `Syncing` or `Unavailable` when removed is
   published `Available` and corrected by its first health check, exactly like a first start
   today. On a chain that pauses the head while syncing, the head runs until that check.
-- An unban timer armed before the removal still fires. If the same method was banned again
-  after the return, that timer lifts the new ban early; the next failure bans it again.
+- An unban timer armed before the removal still fires, and lifts nothing: it belongs to an
+  earlier generation of the methods rule.
 
 ## Testing
 

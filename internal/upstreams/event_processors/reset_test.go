@@ -28,6 +28,15 @@ func (r *resettableLabelsProcessor) Reset() {
 	r.resets++
 }
 
+type resettableMethodsProcessor struct {
+	*mocks.MethodsProcessorMock
+	resets int
+}
+
+func (r *resettableMethodsProcessor) Reset() {
+	r.resets++
+}
+
 type resettableEventProcessor struct {
 	*mocks.UpstreamStateEventProcessorMock
 	resets int
@@ -66,6 +75,23 @@ func TestLabelsEventProcessorForwardsReset(t *testing.T) {
 
 func TestLabelsEventProcessorResetToleratesAProcessorWithoutMemory(t *testing.T) {
 	processor := event_processors.NewLabelsEventProcessor(context.Background(), "upstream-1", mocks.NewLabelsProcessorMock())
+	require.NotNil(t, processor)
+
+	assert.NotPanics(t, processor.Reset)
+}
+
+func TestMethodsEventProcessorForwardsReset(t *testing.T) {
+	inner := &resettableMethodsProcessor{MethodsProcessorMock: mocks.NewMethodsProcessorMock()}
+	processor := event_processors.NewMethodsEventProcessor(context.Background(), "upstream-1", inner)
+	require.NotNil(t, processor)
+
+	processor.Reset()
+
+	assert.Equal(t, 1, inner.resets)
+}
+
+func TestMethodsEventProcessorResetToleratesAProcessorWithoutMemory(t *testing.T) {
+	processor := event_processors.NewMethodsEventProcessor(context.Background(), "upstream-1", mocks.NewMethodsProcessorMock())
 	require.NotNil(t, processor)
 
 	assert.NotPanics(t, processor.Reset)

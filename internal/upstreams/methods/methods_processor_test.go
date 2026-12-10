@@ -275,3 +275,25 @@ func TestGenericMethodsProcessorDetectOnceHasNoAnswerOnACancelledContext(t *test
 
 	assert.False(t, answered)
 }
+
+type resettableDetector struct {
+	scriptedDetector
+	resets int
+}
+
+func (r *resettableDetector) Reset() {
+	r.resets++
+}
+
+func TestGenericMethodsProcessorResetReachesTheDetectorsWithMemory(t *testing.T) {
+	withMemory := &resettableDetector{scriptedDetector: scriptedDetector{rounds: []mapset.Set[string]{nil}}}
+	plain := &scriptedDetector{rounds: []mapset.Set[string]{nil}}
+	processor := methods.NewGenericMethodsProcessor(
+		context.Background(), "upstream-1", []methods.MethodsDetector{withMemory, plain}, time.Hour,
+	)
+
+	processor.Reset()
+
+	assert.Equal(t, 1, withMemory.resets)
+	assert.Zero(t, plain.calls.Load(), "a reset detects nothing")
+}
