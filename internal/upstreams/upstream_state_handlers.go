@@ -75,5 +75,12 @@ func acceptableLowerBound(state protocol.UpstreamState, data protocol.LowerBound
 	if lowerBound == data {
 		return false
 	}
+	// a live bound only raises; it is provisional, so any detected bound replaces it, even a lower one
+	if data.Kind == protocol.LowerBoundLive {
+		return data.Bound > lowerBound.Bound
+	}
+	if lowerBound.Kind == protocol.LowerBoundLive {
+		return true
+	}
 	return data.Bound == 1 || data.Bound >= lowerBound.Bound
 }

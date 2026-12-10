@@ -663,3 +663,26 @@ func TestGenericUpstreamStop_StopsEveryProcessor(t *testing.T) {
 
 	assert.False(t, headProcessor.Running())
 }
+
+// A live correction from a failed request must not override a configured bound.
+func TestGenericUpstream_UpdateLowerBoundSkipsConfiguredTypes(t *testing.T) {
+	conf := &config.Upstream{LowerBounds: config.UpstreamLowerBounds{"state": {Type: config.FixedLowerBound, Value: 100}}}
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id: "manual", Chain: chains.ETHEREUM, Config: conf,
+		State: protocol.UpstreamState{LowerBoundsInfo: protocol.NewLowerBoundInfo()},
+	})
+	sub := upstream.Subscribe(t.Name())
+	upstream.Start()
+	t.Cleanup(upstream.Stop)
+	_ = nextUpstreamEvent(t, sub)
+
+	upstream.UpdateLowerBound(protocol.NewLowerBoundDataNow(500, protocol.StateBound))
+	upstream.UpdateLowerBound(protocol.NewLowerBoundDataNow(500, protocol.BlockBound))
+
+	assert.Eventually(t, func() bool {
+		_, ok := upstream.GetUpstreamState().LowerBoundsInfo.GetLowerBound(protocol.BlockBound)
+		return ok
+	}, time.Second, 10*time.Millisecond)
+	_, ok := upstream.GetUpstreamState().LowerBoundsInfo.GetLowerBound(protocol.StateBound)
+	assert.False(t, ok, "a configured state bound ignores live corrections")
+}

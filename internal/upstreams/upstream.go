@@ -33,6 +33,7 @@ type GenericUpstream struct {
 	upstreamIndexHex string
 	vendorType       UpstreamVendor
 	groupLabels      mapset.Set[string]
+	manualBounds     mapset.Set[protocol.LowerBoundType]
 
 	apiConnectors       []connectors.ApiConnector
 	state               *upstreamStatePipeline
@@ -257,7 +258,11 @@ func (u *GenericUpstream) UpdateBlock(block protocol.Block, blockType protocol.B
 	u.processorAggregator.UpdateBlock(event_processors.NewGenericBlockUpdateData(block, blockType))
 }
 
+// UpdateLowerBound applies a live correction from a failed request; configured bounds win over it.
 func (u *GenericUpstream) UpdateLowerBound(data protocol.LowerBoundData) {
+	if u.manualBounds.Contains(data.Type) {
+		return
+	}
 	u.state.emit(&protocol.LowerBoundUpstreamStateEvent{Data: data})
 }
 
@@ -327,6 +332,7 @@ func assembleUpstream(parts upstreamParts) *GenericUpstream {
 		upstreamIndexHex:    parts.indexHex,
 		vendorType:          parts.vendorType,
 		groupLabels:         groupLabelsFromConfig(parts.conf),
+		manualBounds:        manualBoundTypesFromConfig(parts.conf),
 		apiConnectors:       parts.apiConnectors,
 		state:               pipeline,
 		processorAggregator: parts.aggregator,
@@ -339,6 +345,20 @@ func newUpstreamCtx(cancelFunc context.CancelFunc, mainLifecycle *utils.GenericL
 		cancelFunc:    cancelFunc,
 		mainLifecycle: mainLifecycle,
 	}
+}
+
+// manualBoundTypesFromConfig lists the bound types the config sets by hand.
+func manualBoundTypesFromConfig(conf *config.Upstream) mapset.Set[protocol.LowerBoundType] {
+	types := mapset.NewThreadUnsafeSet[protocol.LowerBoundType]()
+	if conf == nil {
+		return types
+	}
+	for name := range conf.LowerBounds {
+		if boundType, ok := protocol.ParseLowerBoundType(name); ok {
+			types.Add(boundType)
+		}
+	}
+	return types
 }
 
 // groupLabelsFromConfig builds the immutable set of config-defined group-labels
