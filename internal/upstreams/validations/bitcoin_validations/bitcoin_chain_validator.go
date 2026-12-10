@@ -18,6 +18,7 @@ var errBitcoinEmptyGenesis = errors.New("bitcoin node returned empty genesis has
 var expectedGenesisHashes = map[chains.Chain]string{
 	chains.BITCOIN:          "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
 	chains.BITCOIN_TESTNET:  "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943",
+	chains.BITCOIN_SIGNET:   "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
 	chains.DOGECOIN:         "1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691",
 	chains.DOGECOIN_TESTNET: "bb0a78264637406b6360aad926284d544d7049f45189db5664f3c4d07350559e",
 }
