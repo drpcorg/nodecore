@@ -1,8 +1,8 @@
-# Provider mode: an upstream is published only with a checked state
+# The admission round: an upstream is published only with a checked state
 
 **Date:** 2026-12-09
 **Branch:** `provider_mode`
-**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2). Revised 2026-12-10 after a review: an unban carries the generation of its ban, so one armed before a reset lifts nothing, and `MethodProbeDetector.known` is reset (section 2).
+**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2). Revised 2026-12-10 after a review: an unban carries the generation of its ban, so one armed before a reset lifts nothing, and `MethodProbeDetector.known` is reset (section 2). Revised again 2026-12-10: **the `provider` mode is dropped.** The round runs at every admission in every mode, with the checks that are enabled for the upstream; nothing in the config selects it (sections "Approaches" and 1). The file keeps its name; the first version of this design introduced the round as a new mode.
 
 ## Problem
 
@@ -27,13 +27,13 @@ published on the return is the state of the node that was removed.
 
 ## Goals
 
-1. A new mode, `provider`: `strict` plus one extension. In it an upstream is published only
-   after one round of health validation, label detection and method detection, so its first
-   published state carries their results.
-2. In `provider` mode the status starts `Unavailable`. An upstream that has no health validator
-   starts `Available`, because nothing could ever move it out of `Unavailable`.
+1. An upstream is published only after one round of the health validation, label detection and
+   method detection that are enabled for it, so its first published state carries their
+   results. This holds in every mode; no mode or option selects it.
+2. The status starts `Unavailable`. An upstream that has no health validator starts `Available`,
+   because nothing could ever move it out of `Unavailable`.
 3. An upstream that comes back after a removal starts from scratch: its state and everything
-   that remembers the node are reset. This holds in every mode.
+   that remembers the node are reset, and the round fills the state again.
 4. A returning upstream goes through the same steps as one that starts for the first time,
    through the same code.
 
@@ -49,7 +49,8 @@ published on the return is the state of the node that was removed.
   means the upstream does not start.
 - The run conditions and the processors' requirements are not changed. No processor starts
   earlier than today.
-- `default` and `strict` get no round. Of this design they get only the reset.
+- No new mode and no option for the round. Which checks it runs follows from the options that
+  already enable or disable health validation, label detection and method detection.
 - What a detector knows about the node's software is not reset: the EVM bound detector's
   state-override and bare-header findings and its capability memory,
   the call counters and cached verdicts of the Erigon and log-index validators, the Aztec tips
@@ -78,10 +79,33 @@ published on the return is the state of the node that was removed.
 - `GenericLifecycle.Stop()` cancels the run and does not wait for a check in flight, so a
   stopped processor can still have a goroutine of the previous run finishing.
 - `lower_bounds` and `blocks` cannot import `event_processors` or `upstreams`.
-- `upstream-config.mode` is restart-only (`config/reload.go`), so an instance never changes its
-  mode.
 
 ## Approaches
+
+### Who gets the round
+
+1. **A new mode, `provider` = `strict` + the round** (the first version of this design).
+   `default` and `strict` keep publishing at once and get only the reset. It is opt-in, so no
+   existing deployment changes. But the reset without the round is a degradation in those two
+   modes: an upstream that returns is published with an unchecked placeholder in place of what
+   was known about it, and nodes do come back for reasons that leave them the same node.
+2. **The round on every return, in every mode, and at the first start only in `provider`.**
+   Fixes the degradation, but a return then differs from a first start in two of three modes.
+3. **The round at every admission, in every mode (chosen).** One behaviour: a return is a first
+   start, everywhere. The mode is not needed: `strict` already enables the three checks, and in
+   `default` the round runs only what the operator enabled. To publish at once, disable the
+   checks. The price: existing `default` and `strict` deployments change on upgrade. The first
+   publication waits for the round (at most `internal-timeout`), and a node that fails its
+   health check is first published as `Unavailable`, not `Available`.
+
+Option 3 was chosen, and with it the flag that carried the mode to the pipeline, `ProviderMode`
+and `IsProvider()` are removed.
+
+In `default` mode label and method detection are off unless enabled. Health validators depend
+on the chain: on EVM, Stellar, Tron, Cosmos and Tendermint they exist only with
+`validate-syncing` or `validate-peers`, which are off in `default`; Solana, Sui, Bitcoin,
+Celestia, Aptos and Aztec have one in any mode unless health validation is disabled. So the
+round of a `default` upstream is empty or one health check.
 
 ### How the round waits
 
@@ -127,9 +151,9 @@ The loop handles a `Valid` for an upstream that is out in four steps:
 
 1. **Reset.** The rules forget, every processor that holds memory forgets, the stored state goes
    back to the initial one.
-2. **Round** (`provider` mode only). Health, labels and methods are checked once, concurrently.
-   Their results go through the existing handlers into the state. The upstream is still out, so
-   nothing is published.
+2. **Round.** The health, labels and methods checks that are enabled for the upstream run once,
+   concurrently. Their results go through the existing handlers into the state. The upstream is
+   still out, so nothing is published. With none enabled the round returns at once.
 3. **Admit.** The reducer opens the gate and publishes `ValidUpstreamEvent` with the state.
 4. **Processors start**, through the existing `runProcessors`, because `admitted` now holds.
 
@@ -137,27 +161,14 @@ Steps 3 and 4 are today's code, untouched.
 
 ### 1. Config
 
-```go
-const (
-	DefaultMode  UpstreamMode = "default"
-	StrictMode   UpstreamMode = "strict"
-	ProviderMode UpstreamMode = "provider"
-)
-```
+Nothing. `upstream-config.mode` keeps its two values, `default` and `strict`, and the converter
+keeps writing `strict`. The round has no option of its own: a check takes part when its
+processor exists, and that is decided by the options that already exist
+(`disable-validation`, `disable-health-validation`, `validate-syncing`, `validate-peers`,
+`disable-labels-detection`, `disable-methods-detection`).
 
-- `Validate` accepts `provider`.
-- `IsStrict()` is true for `strict` and `provider`: every fallback that depends on the mode
-  (options, poll interval, `validate-lag`, dispatch, compatible clients, integrity) is the same
-  for both.
-- `sortConnectorsFunc` gets `ProviderMode: mostCapableConnector`.
-- A new `IsProvider()` is the only thing that tells the two apart, and it has one reader: the
-  wiring that tells the upstream factory whether upstreams run the admission round.
-- `cmd/dshackle-convert` writes `mode: provider`.
-- `docs/nodecore/05-upstream-config.md`: a `mode: provider` subsection, and the per-mode table
-  shows that `provider` shares the `strict` fallbacks.
-- `docs/nodecore/16-dshackle-migration.md`: the converter's output mode becomes `provider`, and
-  the places that describe behaviour "in `strict` mode" are re-read, since they now hold for
-  `provider` too.
+`docs/nodecore/05-upstream-config.md` gets a section on the admission of an upstream: the
+round, and the returning upstream.
 
 ### 2. `Resetter`
 
@@ -200,8 +211,8 @@ ban with a timer of its own, the bans of that method stay cut short for as long 
 keeps being requested.
 
 `MethodProbeDetector` keeps, per method, the last answer a probe gave, and falls back to it when
-a probe has no answer. After a return that answer can belong to another node, and in `provider`
-mode the round would put it into the first published state. A round whose context is cancelled
+a probe has no answer. After a return that answer can belong to another node, and the round
+would put it into the first published state. A round whose context is cancelled
 merges nothing, for the reason a cancelled lower-bound detection is dropped; the check sits
 under the lock `Reset` takes, so a round that was not cancelled always merges before a later
 reset.
@@ -230,7 +241,7 @@ publishes it.
 The Hyperliquid label detector scans only on every fifth call and answers nothing in
 between. The state of an upstream that returns has lost its detected labels, so without the
 reset they would stay missing until the next scan, up to four calls later; with it the first
-call after the admission scans, which in `provider` mode is the round's call.
+call after the admission scans, which is the round's call.
 
 **The block processor is not a holder.** What it remembers is used by its own goroutines only,
 so it lives inside one run and a restarted processor starts over, the way the methods
@@ -260,13 +271,13 @@ Section "Testing" says what guards that.
 `NewGenericUpstream` sets the initial status after the aggregator is built:
 
 ```go
-if creationData.admissionRound && !processorAggregator.IsHealthProcessorDisabled() {
-	initialState.Status = protocol.Unavailable
-}
+// Unavailable until the admission round says otherwise; Available when no health validator
+// exists, because nothing could then move the upstream out of Unavailable
+initialState.Status = startingStatus(processorAggregator)
 ```
 
-`admissionRound` is true in `provider` mode. The factory is told once, at its construction.
-`GenericUpstreamParams` gets the same flag for tests.
+Nobody outside sees this value while a health validator exists: the upstream is out until the
+round ends, and the health check's `CheckOnce` always returns a verdict.
 
 The pipeline keeps the initial state it was built with. The handlers copy before they write
 (labels, blocks, lower bounds, caps), so that value is never changed and can be stored again as
@@ -331,9 +342,6 @@ func (p *upstreamStatePipeline) prepareAdmission(ctx context.Context) {
 	p.aggregator.Reset()
 	p.current.Store(p.initial)
 
-	if !p.admissionRound {
-		return
-	}
 	results := p.aggregator.RunAdmissionRound(ctx)
 	if ctx.Err() != nil {
 		return
@@ -368,34 +376,32 @@ What follows from the order of events:
 
 ## What an observer sees differently
 
-In `provider` mode:
+In every mode, at every admission:
 
-- The first `ValidUpstreamEvent` comes later, by the length of the round, and carries the health
-  verdict, the detected labels and the methods without the unsupported ones.
+- The `ValidUpstreamEvent` comes later, by the length of the round, and carries the health
+  verdict, the detected labels and the methods without the unsupported ones. With no check
+  enabled it comes at once and carries the initial state, as before.
 - An upstream whose health check fails is published as `Unavailable`, not `Available`.
 - The upstream status stream announces the upstream once the round is done and its first head
   has arrived, whichever is later.
+- The node receives the requests of the enabled checks twice in a row: from the round, and from
+  the first pass of the periodic processors.
 
-In every mode, for an upstream that returns after a removal:
+For an upstream that returns after a removal:
 
-- It is published with its initial state: config labels only, no lower bounds, no blocks, no
-  capabilities, no bans, the full method set (in `provider` mode: plus the round's results).
-  Today it is published with everything it had when it was removed.
+- It is published with its initial state plus the round's results: config labels and the
+  detected ones, a checked status, the method set without the unsupported methods; no lower
+  bounds, no blocks, no capabilities, no bans. Before this design it was published with
+  everything it had when it was removed.
 - A node that comes back with a lower finalized block or a lower bound is tracked from its real
   values.
-- In `default` and `strict` an upstream that was `Syncing` or `Unavailable` when removed is
-  published `Available` and corrected by its first health check, exactly like a first start
-  today. On a chain that pauses the head while syncing, the head runs until that check.
 - An unban timer armed before the removal still fires, and lifts nothing: it belongs to an
   earlier generation of the methods rule.
+- Lower bounds are missing for the detection delay (15 s by default) plus one detection, as at
+  a first start. Until then the upstream is not picked for requests that need a lower-bound
+  check.
 
 ## Testing
-
-Config:
-
-- `provider` passes validation; `IsStrict()` and every mode-dependent default equal `strict`;
-  the best connector is the most capable one.
-- The converter's golden output has `mode: provider`.
 
 Pipeline and reducer:
 
@@ -408,9 +414,9 @@ Pipeline and reducer:
   tick) resets nothing and runs no round.
 - After a return a banned method is back, the unsupported set is empty, the head lag is 0.
 - The aggregator's `Reset` is called once per admission and before the round.
-- Without the round flag no `CheckOnce` is called.
-- With it, the `ValidUpstreamEvent` carries the round's status, labels and methods, and while
-  the round runs only the settings validator is running.
+- The `ValidUpstreamEvent` carries the round's status, labels and methods, and while the round
+  runs only the settings validator is running.
+- With no check in the aggregator the upstream is admitted at once with its initial state.
 - A fatal event emitted during the round: the upstream is admitted, then removed.
 - A context cancelled during the round: nothing is published and no processor is started.
 
@@ -443,14 +449,13 @@ One-shot checks:
 
 Upstream level:
 
-- a provider upstream's first event has the health verdict, the labels and the methods;
-- a provider upstream without a health validator starts `Available`;
-- a returning provider upstream runs the round again;
-- a returning `default` upstream is published with the initial state.
+- an upstream's first event has the health verdict, the labels and the methods;
+- an upstream without a health validator starts `Available`, one with it `Unavailable`;
+- a returning upstream runs the round again;
+- a returning upstream without checks is published with the initial state.
 
 ## Left to the builder
 
 - The names not fixed above, and the file the admission code lives in.
 - How `LowerBounds` is cleared (a clear on the concurrent map or a fresh one behind a lock).
-- How the factory receives the flag from the wiring.
 - Log lines for the start and the end of a round.

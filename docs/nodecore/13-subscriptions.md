@@ -101,7 +101,7 @@ backward reorgs are tolerated). A flapping head therefore removes that upstream 
 serving until it recovers, while leaving its regular RPC routing untouched. Poll-head EVM upstreams
 and non-EVM chains keep the plain "connected WebSocket ⇒ `WsCap`" behavior. The gate can be turned
 off per chain/upstream with [`disable-liveness-subscription-validation`](05-upstream-config.md)
-(default: mode-dependent — on in `strict` and `provider` mode, off in `default` mode).
+(default: mode-dependent — on in `strict` mode, off in `default` mode).
 
 ## Per-type behavior
 

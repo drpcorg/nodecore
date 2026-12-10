@@ -51,8 +51,6 @@ type GenericUpstreamParams struct {
 	State                 protocol.UpstreamState
 	Processors            *event_processors.UpstreamProcessorAggregator
 	PauseHeadWhileSyncing bool
-	// AdmissionRound: the upstream goes through the admission round of provider mode
-	AdmissionRound bool
 }
 
 // upstreamParts is everything the two constructors hand to assembleUpstream.
@@ -75,9 +73,6 @@ type upstreamParts struct {
 	// pauseHeadWhileSyncing is the chain family's answer to
 	// ChainSpecific.PauseHeadWhileSyncing
 	pauseHeadWhileSyncing bool
-	// admissionRound: health, labels and methods are checked once before the upstream is
-	// admitted (provider mode)
-	admissionRound bool
 }
 
 var _ Upstream = (*GenericUpstream)(nil)
@@ -124,7 +119,7 @@ func NewGenericUpstream(
 			CreateCapEventProcessor(ctx, conf, specifics.probe, creationData.upstreamConnectorsInfo, creationData.upstreamMethods, headProcessor),
 		},
 	)
-	initialState.Status = startingStatus(creationData.admissionRound, processorAggregator)
+	initialState.Status = startingStatus(processorAggregator)
 
 	return assembleUpstream(upstreamParts{
 		ctx:                   ctx,
@@ -138,7 +133,6 @@ func NewGenericUpstream(
 		initialState:          initialState,
 		aggregator:            processorAggregator,
 		pauseHeadWhileSyncing: specifics.probe.PauseHeadWhileSyncing(),
-		admissionRound:        creationData.admissionRound,
 	}), nil
 }
 
@@ -161,7 +155,6 @@ func NewGenericUpstreamWithParams(params GenericUpstreamParams) *GenericUpstream
 		initialState:          params.State,
 		aggregator:            processorAggregator,
 		pauseHeadWhileSyncing: params.PauseHeadWhileSyncing,
-		admissionRound:        params.AdmissionRound,
 	})
 }
 
@@ -326,7 +319,6 @@ func assembleUpstream(parts upstreamParts) *GenericUpstream {
 		newUpstreamStateReducer(parts.id, availability, upstreamMethods),
 		parts.aggregator,
 		newProcessorRequirements(parts.pauseHeadWhileSyncing),
-		parts.admissionRound,
 	)
 
 	mainLifecycle := utils.NewGenericLifecycle(fmt.Sprintf("%s_main_upstream", parts.id), parts.ctx)

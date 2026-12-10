@@ -18,9 +18,10 @@ import (
 // done here and not at the removal, because the state keeps changing while the upstream is
 // out.
 //
-// Then, in provider mode, the admission round: health, labels and methods are checked once
-// and their results go through the ordinary handlers. The upstream is still out, so nothing
-// is published; the admission that follows publishes the filled state.
+// Then the admission round: the health, labels and methods checks that are enabled for the
+// upstream run once and their results go through the ordinary handlers. The upstream is
+// still out, so nothing is published; the admission that follows publishes the filled state.
+// With none of the checks enabled the round returns at once.
 //
 // The loop reads no other event meanwhile. A fatal verdict or another Valid that arrives
 // during the round waits in the channel and is handled after the admission, through the
@@ -29,10 +30,6 @@ func (p *upstreamStatePipeline) prepareAdmission(ctx context.Context) {
 	p.reducer.reset()
 	p.aggregator.Reset()
 	p.current.Store(p.initial)
-
-	if !p.admissionRound {
-		return
-	}
 
 	log.Info().Msgf("upstream '%s' admission round started", p.upstreamId)
 	started := time.Now()
@@ -56,12 +53,11 @@ func (p *upstreamStatePipeline) admits(event protocol.AbstractUpstreamStateEvent
 }
 
 // startingStatus is the status an upstream has before its health is checked for the first
-// time. With the admission round it is Unavailable until the round says otherwise. Without
-// a health validator nothing could ever move the upstream out of Unavailable, so it is
-// Available then, as it is without the round.
-func startingStatus(admissionRound bool, aggregator *event_processors.UpstreamProcessorAggregator) protocol.AvailabilityStatus {
-	if admissionRound && !aggregator.IsHealthProcessorDisabled() {
-		return protocol.Unavailable
+// time: Unavailable until the admission round says otherwise. Without a health validator
+// nothing could ever move the upstream out of Unavailable, so it is Available then.
+func startingStatus(aggregator *event_processors.UpstreamProcessorAggregator) protocol.AvailabilityStatus {
+	if aggregator.IsHealthProcessorDisabled() {
+		return protocol.Available
 	}
-	return protocol.Available
+	return protocol.Unavailable
 }

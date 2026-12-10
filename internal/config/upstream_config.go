@@ -82,30 +82,20 @@ type UpstreamMode string
 const (
 	DefaultMode UpstreamMode = "default"
 	StrictMode  UpstreamMode = "strict"
-	// ProviderMode is the strict profile plus the admission round: an upstream is published
-	// only after its health, labels and methods have been checked once.
-	ProviderMode UpstreamMode = "provider"
 )
 
 func (u UpstreamMode) Validate() error {
 	switch u {
-	case DefaultMode, StrictMode, ProviderMode:
+	case DefaultMode, StrictMode:
 	default:
 		return fmt.Errorf("invalid upstream mode: %s", u)
 	}
 	return nil
 }
 
-// IsStrict reports whether the mode has the strict profile. Provider mode shares it: every
-// fallback that depends on the mode is the same for both.
+// IsStrict reports whether the mode is the strict profile.
 func (u UpstreamMode) IsStrict() bool {
-	return u == StrictMode || u == ProviderMode
-}
-
-// IsProvider reports whether upstreams go through the admission round before they are
-// published. It is the only thing that tells provider mode from strict.
-func (u UpstreamMode) IsProvider() bool {
-	return u == ProviderMode
+	return u == StrictMode
 }
 
 func (u *UpstreamConfig) GetDispatchOptions(chainName string) DispatchOptions {
@@ -284,9 +274,8 @@ func (u *Upstream) GetHeadApiConnectorType() specs.ApiConnectorType {
 type sortConnectorFunc func([]*ApiConnectorConfig) specs.ApiConnectorType
 
 var sortConnectorsFunc = map[UpstreamMode]sortConnectorFunc{
-	DefaultMode:  simplestConnector,
-	StrictMode:   mostCapableConnector,
-	ProviderMode: mostCapableConnector,
+	DefaultMode: simplestConnector,
+	StrictMode:  mostCapableConnector,
 }
 
 func (u *Upstream) GetBestConnector(upstreamMode UpstreamMode) specs.ApiConnectorType {

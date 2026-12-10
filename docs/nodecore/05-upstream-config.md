@@ -115,7 +115,7 @@ upstream-config:
 
 It brings together:
 
-1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. `provider` is `strict` plus one step: an upstream is published only after its health, labels and methods have been checked once. See [mode](#mode) below.
+1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. See [mode](#mode) below.
 2. Integrity (`integrity`) - Guarantees that methods like `eth_blockNumber` and `eth_getBlockByNumber` never return stale data. When enabled, nodecore validates responses against the current head and retries with the highest-synced upstream if needed.
 3. Failsafe configuration (`failsafe-config`) - Global resilience settings: retries (attempts, backoff, max delay, jitter), hedging (duplicate a slow request after a delay, with a cap on parallel hedges), and a per-request `timeout` budget.
 4. Chain defaults (`chain-defaults`) - Per-chain operational defaults: poll interval, validation toggles, and detector toggles. See [Validators and labels](#validators-and-labels) below.
@@ -134,8 +134,6 @@ upstream-config:
 ```
 
 `mode` chooses the overall operating profile for every upstream. It is more than a connector preference - it also shifts the default values of several `chain-defaults.options.*` flags and the default `poll-interval`. Anything you set explicitly under `chain-defaults` or on an individual upstream still wins; `mode` only changes what unset fields *fall back to*.
-
-There are three modes: `default`, `strict` and `provider`. `provider` has every fallback of `strict`, so wherever this document gives a value or a behaviour "in `strict` mode", it holds in `provider` mode as well.
 
 ### `mode: default` (default)
 
@@ -157,30 +155,7 @@ The high-fidelity profile. nodecore tracks upstream state as aggressively as it 
 
 This mode is the right choice when upstreams are self-hosted or unmetered, when you need accurate label-based routing (e.g. archive vs. full nodes), or when always-current data matters more than minimising upstream traffic.
 
-### `mode: provider`
-
-`strict` with one addition. Every fallback of `strict` applies unchanged, including the forced-off [integrity](#integrity).
-
-In `default` and `strict` an upstream is published as soon as its settings are found valid, with a placeholder state: status `Available`, every method of the chain's spec, only the labels from the config. The real values follow as separate updates. In `provider` mode the upstream stays unpublished a little longer and goes through one **admission round** first:
-
-- **What the round checks.** Health validation, label detection and method detection run once, concurrently. Each check bounds its own requests with `internal-timeout`; the round has no deadline of its own and is not retried.
-- **What is published.** The first published state already carries the health verdict, the detected labels and the method set without the methods the node does not serve.
-- **Starting status.** The status starts as `Unavailable` and is replaced by the health verdict. An upstream with no health validator (for example with `disable-health-validation: true`) starts as `Available`, because nothing could ever move it out of `Unavailable`.
-- **A check that fails does not hold the upstream back.** A failed health check publishes the upstream as `Unavailable`, a label detector that fails adds nothing or the value its failure maps to (the archive detector, for example, reports `archive=false` when its probe fails), and method detection without an answer leaves the full method set. The periodic checks correct this later.
-- **What is not part of the round.** The head, the finalized and safe blocks, the capabilities and the lower bounds. Their tracking starts when the upstream is published, so it is first published without a head.
-- **Disabled checks are skipped.** With all three off the upstream is published at once, as in `strict`.
-
-The round runs again every time the upstream comes back after being removed for a fatal settings error.
-
-This mode is the right choice when something outside nodecore routes by the state nodecore publishes for its upstreams (their status, labels and methods), and must never see the placeholder.
-
-### A returning upstream starts from scratch
-
-In every mode, an upstream that was removed for a fatal settings error (for example a wrong chain id) and later passes validation again is published with its initial state: the labels from the config only, no lower bounds, no finalized or safe block, no capabilities, no banned methods, the full method set. The published state starts over and is filled again by the detectors, so a node that was re-synced or replaced behind the same URL is tracked from its real values. In `provider` mode the admission round fills the state before it is published.
-
 ### Per-mode defaults at a glance
-
-`provider` uses the `strict` column.
 
 | Field | `default` mode fallback | `strict` mode fallback |
 |---|---|---|
@@ -200,6 +175,26 @@ In every mode, an upstream that was removed for a fatal settings error (for exam
 | `compatible-clients.enabled` | `false` (off) | `true` (on) |
 | `chain-defaults.<chain>.dispatch.*` | `false` (off) | `true` (on) |
 
+## Admission of an upstream
+
+An upstream becomes visible to routing, and to anything that reads the state nodecore publishes for its upstreams, when it is **admitted**. That happens once its settings are found valid: at startup, and again every time it comes back after being removed for a fatal settings error (for example a wrong chain id). Both go the same way, in every mode.
+
+### The admission round
+
+Before an upstream is admitted, nodecore runs the checks that are enabled for it once and publishes the upstream with their results:
+
+- **What the round checks.** Health validation, label detection and method detection, each only when it is enabled for the upstream. They run once, concurrently. Each check bounds its own requests with `internal-timeout`; the round has no deadline of its own and is not retried.
+- **What is published.** The first published state already carries the health verdict, the detected labels and the method set without the methods the node does not serve.
+- **A check that fails does not hold the upstream back.** A failed health check publishes the upstream as `Unavailable`, a label detector that fails adds nothing or the value its failure maps to (the archive detector, for example, reports `archive=false` when its probe fails), and method detection without an answer leaves the full method set. The periodic checks correct this later.
+- **What is not part of the round.** The head, the finalized and safe blocks, the capabilities and the lower bounds. Their tracking starts when the upstream is admitted, so it is first published without a head.
+- **Disabled checks are skipped.** With none of the three enabled the upstream is admitted at once, with status `Available`, every method of the chain's spec and only the labels from the config. In `default` mode label and method detection are off unless enabled, so the round is at most a health check there, and on the chains whose health validators are off by default (EVM among them) it has nothing to do.
+
+The periodic checks start at admission and repeat the round's requests once; their answers equal what is already published.
+
+### A returning upstream starts from scratch
+
+An upstream that was removed and later passes validation again is treated as one that is seen for the first time. Before its admission round, everything nodecore had learned about the node is forgotten: detected labels, lower bounds, the finalized and safe block, capabilities, banned and unsupported methods. A node that was re-synced or replaced behind the same URL is therefore tracked from its real values. The round then fills the state again, so the upstream is published with a checked status, labels and method set; the lower bounds follow after their usual detection delay.
+
 ## compatible-clients
 
 nodecore can refuse upstreams that run a node client version known to be broken. The rules come from [`compatible-clients.yaml`](https://github.com/drpcorg/public/blob/main/compatible-clients.yaml) in `drpcorg/public`: a copy is embedded at build time, and the running process refreshes it from a URL so a newly blacklisted version takes effect without a redeploy.
@@ -207,13 +202,13 @@ nodecore can refuse upstreams that run a node client version known to be broken.
 ```yaml
 upstream-config:
   compatible-clients:
-    enabled: true          # default: true in strict and provider mode, false in default mode
+    enabled: true          # default: true in strict mode, false in default mode
     allow-undetected: true # default: a node whose client cannot be probed is not held out
     url: https://raw.githubusercontent.com/drpcorg/public/main/compatible-clients.yaml
     refresh-interval: 10m
 ```
 
-* `enabled` - Turns the whole feature on: the rules are refreshed and every upstream whose chain family has a client label detector (see [Validators and labels](#validators-and-labels)) gets the client version validator. Mode-dependent default: `false` in `default` mode, `true` in `strict` and `provider` mode
+* `enabled` - Turns the whole feature on: the rules are refreshed and every upstream whose chain family has a client label detector (see [Validators and labels](#validators-and-labels)) gets the client version validator. Mode-dependent default: `false` in `default` mode, `true` in `strict` mode
 * `allow-undetected` - What happens when a node that has never answered its client probe keeps not answering (the provider blocks `web3_clientVersion`, a timeout, an unparseable answer). `true`: the upstream passes the check, no client means no rule; `false`: the upstream is held out as a non-fatal settings error until a later tick answers. A node that answered at least once is always judged on its last reported client instead. **_Default_**: `true`
 * `url` - Where the rules are refreshed from. An `http(s)://` URL fetched with a plain GET, or a local file path (with or without a `file://` prefix). **_Default_**: the raw file on the `main` branch of `drpcorg/public`
 * `refresh-interval` - How often the rules are re-read. Must be greater than zero. **_Default_**: `10m`
@@ -776,7 +771,7 @@ Every upstream must also track its head (latest block / finalization state). The
 - If `head-connector` is set explicitly, that type is used
 - Otherwise nodecore picks the best connector available on the upstream, where "best" depends on [`mode`](#mode):
   - `mode: default` - prefers the simplest type, in order `json-rpc` → `tendermint` → `rest` → `grpc` → `websocket`
-  - `mode: strict` and `mode: provider` - prefer the most capable type, in reverse order `websocket` → `grpc` → `rest` → `tendermint` → `json-rpc`
+  - `mode: strict` - prefers the most capable type, in reverse order `websocket` → `grpc` → `rest` → `tendermint` → `json-rpc`
 
 `rest-additional` and `grpc-additional` connectors are never chosen as the head connector.
 

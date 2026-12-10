@@ -54,9 +54,6 @@ type upstreamCreationData struct {
 	// compatibleClients is the process-wide client-version rule holder, nil when the
 	// compatible-clients check is disabled
 	compatibleClients *compatible_clients.Registry
-	// admissionRound: the upstream is published only after its health, labels and methods
-	// have been checked once (provider mode)
-	admissionRound bool
 }
 
 // UpstreamFactory builds an upstream from its effective config. The arguments are what
@@ -79,9 +76,6 @@ type GenericUpstreamFactory struct {
 	torProxyUrl             string
 	// compatibleClients is nil when the compatible-clients check is disabled
 	compatibleClients *compatible_clients.Registry
-	// admissionRound is true in provider mode: every upstream goes through the admission
-	// round before it is published
-	admissionRound bool
 }
 
 var _ UpstreamFactory = (*GenericUpstreamFactory)(nil)
@@ -92,7 +86,6 @@ func NewGenericUpstreamFactory(
 	rateLimitBudgetRegistry *ratelimiter.RateLimitBudgetRegistry,
 	torProxyUrl string,
 	compatibleClients *compatible_clients.Registry,
-	admissionRound bool,
 ) *GenericUpstreamFactory {
 	return &GenericUpstreamFactory{
 		tracker:                 tracker,
@@ -100,7 +93,6 @@ func NewGenericUpstreamFactory(
 		rateLimitBudgetRegistry: rateLimitBudgetRegistry,
 		torProxyUrl:             torProxyUrl,
 		compatibleClients:       compatibleClients,
-		admissionRound:          admissionRound,
 	}
 }
 
@@ -133,7 +125,6 @@ func (f *GenericUpstreamFactory) Create(
 		rt:                     rt,
 		autoTune:               autoTune,
 		compatibleClients:      f.compatibleClients,
-		admissionRound:         f.admissionRound,
 	}
 
 	up, err := NewGenericUpstream(ctx, cancel, conf, configuredChain, upstreamIndex, creationData)

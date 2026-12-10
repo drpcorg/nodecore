@@ -36,11 +36,10 @@ func startAdmissionPipeline(
 	aggregator *event_processors.UpstreamProcessorAggregator,
 	reducer *upstreamStateReducer,
 	pauseHead bool,
-	admissionRound bool,
 ) (*upstreamStatePipeline, *utils.Subscription[protocol.UpstreamEvent]) {
 	t.Helper()
 	pipeline := newUpstreamStatePipeline(
-		"id", chains.ETHEREUM, testAdmissionState(t), reducer, aggregator, newProcessorRequirements(pauseHead), admissionRound,
+		"id", chains.ETHEREUM, testAdmissionState(t), reducer, aggregator, newProcessorRequirements(pauseHead),
 	)
 	sub := pipeline.subscribe(t.Name())
 
@@ -82,7 +81,7 @@ func validState(t *testing.T, event protocol.UpstreamEvent) protocol.UpstreamSta
 
 func TestPipelineResetsTheStateAtAdmission(t *testing.T) {
 	aggregator, _ := newStubAggregator()
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, false)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
 	require.Eventually(t, func() bool {
@@ -97,7 +96,7 @@ func TestPipelineResetsTheStateAtAdmission(t *testing.T) {
 
 func TestPipelineForgetsTheRulesOnReturn(t *testing.T) {
 	aggregator, _ := newStubAggregator()
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, false)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	nextEvent(t, sub)
 
@@ -122,7 +121,7 @@ func TestPipelineForgetsTheRulesOnReturn(t *testing.T) {
 // The settings validator reports Valid on every tick. Only a Valid that admits may reset.
 func TestPipelineKeepsTheStateOnAValidWhileAdmitted(t *testing.T) {
 	aggregator, stubs, round := newRoundAggregator(nil)
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	nextEvent(t, sub)
 	pipeline.emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Unavailable})
@@ -140,7 +139,7 @@ func TestPipelineKeepsTheStateOnAValidWhileAdmitted(t *testing.T) {
 
 func TestPipelineResetsItsProcessorsOncePerAdmission(t *testing.T) {
 	aggregator, stubs := newStubAggregator()
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, false)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 	lowerBounds := stubs[event_processors.LowerBoundEventProcessorType]
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
@@ -156,16 +155,6 @@ func TestPipelineResetsItsProcessorsOncePerAdmission(t *testing.T) {
 	assert.Equal(t, int32(2), lowerBounds.resets.Load())
 }
 
-func TestPipelineWithoutTheRoundRunsNoCheck(t *testing.T) {
-	aggregator, _, round := newRoundAggregator(nil)
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, false)
-
-	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
-
-	validState(t, nextEvent(t, sub))
-	assert.Equal(t, int32(0), round.calls.Load())
-}
-
 func TestPipelineRoundResultsAreInTheFirstEvent(t *testing.T) {
 	var resetsSeenByTheCheck int32
 	var lowerBounds *processorStub
@@ -178,7 +167,7 @@ func TestPipelineRoundResultsAreInTheFirstEvent(t *testing.T) {
 		}
 	})
 	lowerBounds = stubs[event_processors.LowerBoundEventProcessorType]
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 
@@ -196,7 +185,7 @@ func TestPipelineRoundResultsAreInTheFirstEvent(t *testing.T) {
 func TestPipelineRunsOnlyTheSettingsValidatorDuringTheRound(t *testing.T) {
 	check, entered, release := blockingCheck()
 	aggregator, stubs, _ := newRoundAggregator(check)
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	waitEntered(t, entered)
@@ -214,7 +203,7 @@ func TestPipelineRunsOnlyTheSettingsValidatorDuringTheRound(t *testing.T) {
 func TestPipelineFatalDuringTheRoundRemovesAfterTheAdmission(t *testing.T) {
 	check, entered, release := blockingCheck()
 	aggregator, _, _ := newRoundAggregator(check)
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	waitEntered(t, entered)
@@ -228,7 +217,7 @@ func TestPipelineFatalDuringTheRoundRemovesAfterTheAdmission(t *testing.T) {
 func TestPipelineRepeatedValidDuringTheRoundRunsOneRound(t *testing.T) {
 	check, entered, release := blockingCheck()
 	aggregator, _, round := newRoundAggregator(check)
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	waitEntered(t, entered)
@@ -250,7 +239,7 @@ func TestPipelineStopDuringTheRoundPublishesNothing(t *testing.T) {
 	})
 	reducer := newTestReducer(t)
 	pipeline := newUpstreamStatePipeline(
-		"id", chains.ETHEREUM, testAdmissionState(t), reducer, aggregator, newProcessorRequirements(true), true,
+		"id", chains.ETHEREUM, testAdmissionState(t), reducer, aggregator, newProcessorRequirements(true),
 	)
 	sub := pipeline.subscribe(t.Name())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -280,7 +269,7 @@ func TestPipelineRoundSyncingVerdictKeepsAPausedHeadOff(t *testing.T) {
 	aggregator, stubs, _ := newRoundAggregator(func(context.Context) []protocol.AbstractUpstreamStateEvent {
 		return []protocol.AbstractUpstreamStateEvent{&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing}}
 	})
-	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true, true)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, newTestReducer(t), true)
 
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 
@@ -300,7 +289,7 @@ func TestPipelineOldUnbanAfterAReturnChangesNothing(t *testing.T) {
 		newMethodsRule("id", "eth", &config.MethodsConfig{BanDuration: 20 * time.Millisecond}, nil),
 	)
 	aggregator, _ := newStubAggregator()
-	pipeline, sub := startAdmissionPipeline(t, aggregator, reducer, true, false)
+	pipeline, sub := startAdmissionPipeline(t, aggregator, reducer, true)
 	pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 	nextEvent(t, sub)
 
@@ -321,15 +310,14 @@ func TestStartingStatus(t *testing.T) {
 	})
 	withoutHealth := event_processors.NewUpstreamProcessorAggregator(nil)
 
-	assert.Equal(t, protocol.Unavailable, startingStatus(true, withHealth))
-	assert.Equal(t, protocol.Available, startingStatus(true, withoutHealth),
+	assert.Equal(t, protocol.Unavailable, startingStatus(withHealth))
+	assert.Equal(t, protocol.Available, startingStatus(withoutHealth),
 		"without a health validator nothing could ever move the upstream out of Unavailable")
-	assert.Equal(t, protocol.Available, startingStatus(false, withHealth))
 }
 
 // newEthereumUpstreamForAdmission builds an upstream through the real constructor, the way
 // the factory does.
-func newEthereumUpstreamForAdmission(t *testing.T, admissionRound, disableHealthValidation bool) *GenericUpstream {
+func newEthereumUpstreamForAdmission(t *testing.T, disableHealthValidation bool) *GenericUpstream {
 	t.Helper()
 	specs_utils.LoadMethodSpecs()
 
@@ -368,28 +356,19 @@ func newEthereumUpstreamForAdmission(t *testing.T, admissionRound, disableHealth
 			headConnector:            stub,
 		},
 		upstreamMethods: upstreamMethods,
-		admissionRound:  admissionRound,
 	})
 	require.NoError(t, err)
 	return upstream
 }
 
-func TestNewGenericUpstreamStartsUnavailableWithTheAdmissionRound(t *testing.T) {
-	upstream := newEthereumUpstreamForAdmission(t, true, false)
+func TestNewGenericUpstreamStartsUnavailableWithAHealthValidator(t *testing.T) {
+	upstream := newEthereumUpstreamForAdmission(t, false)
 
 	assert.Equal(t, protocol.Unavailable, upstream.GetUpstreamState().Status)
-	assert.True(t, upstream.state.admissionRound)
 }
 
 func TestNewGenericUpstreamStartsAvailableWithoutAHealthValidator(t *testing.T) {
-	upstream := newEthereumUpstreamForAdmission(t, true, true)
+	upstream := newEthereumUpstreamForAdmission(t, true)
 
 	assert.Equal(t, protocol.Available, upstream.GetUpstreamState().Status)
-}
-
-func TestNewGenericUpstreamStartsAvailableWithoutTheAdmissionRound(t *testing.T) {
-	upstream := newEthereumUpstreamForAdmission(t, false, false)
-
-	assert.Equal(t, protocol.Available, upstream.GetUpstreamState().Status)
-	assert.False(t, upstream.state.admissionRound)
 }

@@ -22,7 +22,7 @@ func startTestPipelineOn(
 	pauseHead bool,
 ) (*upstreamStatePipeline, *utils.Subscription[protocol.UpstreamEvent]) {
 	t.Helper()
-	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(pauseHead), false)
+	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(pauseHead))
 	sub := pipeline.subscribe(t.Name())
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -100,7 +100,7 @@ func TestPipelineStopsProcessorsBeforeAnnouncingRemoval(t *testing.T) {
 
 func TestPipelineStartsNothingOnACancelledContext(t *testing.T) {
 	aggregator, stubs := newStubAggregator()
-	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), newTestReducer(t), aggregator, newProcessorRequirements(true), false)
+	pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), newTestReducer(t), aggregator, newProcessorRequirements(true))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -121,7 +121,7 @@ func TestPipelineActsOnNoEventOnceTheContextIsCancelled(t *testing.T) {
 			}),
 		}}
 		aggregator, stubs := newStubAggregator()
-		pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(true), false)
+		pipeline := newUpstreamStatePipeline("id", chains.ETHEREUM, testUpstreamState(), reducer, aggregator, newProcessorRequirements(true))
 		pipeline.emit(&protocol.HeadUpstreamStateEvent{})
 		pipeline.emit(&protocol.ValidUpstreamStateEvent{})
 

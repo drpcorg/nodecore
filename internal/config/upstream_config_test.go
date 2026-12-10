@@ -281,7 +281,6 @@ func TestGetBestConnector(t *testing.T) {
 
 	assert.Equal(t, specs.JsonRpcConnector, upstream.GetBestConnector(config.DefaultMode))
 	assert.Equal(t, specs.WebsocketConnector, upstream.GetBestConnector(config.StrictMode))
-	assert.Equal(t, specs.WebsocketConnector, upstream.GetBestConnector(config.ProviderMode))
 }
 
 // rest-additional is a marker type for connectors that augment a chain
@@ -451,14 +450,6 @@ func TestStrictModeDisablesIntegrity(t *testing.T) {
 	require.NotNil(t, appConfig.UpstreamConfig.IntegrityConfig)
 	assert.Equal(t, config.StrictMode, appConfig.UpstreamConfig.Mode)
 	assert.False(t, appConfig.UpstreamConfig.IntegrityConfig.Enabled)
-}
-
-func TestProviderModeIsValidStrictAndProvider(t *testing.T) {
-	assert.NoError(t, config.ProviderMode.Validate())
-	assert.True(t, config.ProviderMode.IsStrict())
-	assert.True(t, config.ProviderMode.IsProvider())
-	assert.False(t, config.StrictMode.IsProvider())
-	assert.False(t, config.DefaultMode.IsProvider())
 }
 
 func TestInvalidUpstreamModeThenError(t *testing.T) {

@@ -542,6 +542,8 @@ func mustNewUpstreamMethods(t *testing.T, methodsConfig *config.MethodsConfig) m
 
 func TestGenericUpstreamStartsMethodsDetectionAndNarrowsTheMethodSet(t *testing.T) {
 	methodsProcessor := mocks.NewMethodsProcessorMock()
+	// the admission round asks once; no detector has an answer yet
+	methodsProcessor.On("DetectOnce", mock.Anything).Return(nil, false)
 	methodsProcessor.On("Start").Return()
 	methodsProcessor.On("Subscribe", "id_methods").Return()
 	methodsProcessor.On("Stop").Return()
@@ -647,7 +649,7 @@ func TestGenericUpstream_ReturningUpstreamForgetsTheSyncingVerdict(t *testing.T)
 }
 
 func TestGenericUpstream_ReturningUpstreamPublishesItsInitialState(t *testing.T) {
-	upstream, emit, sub := newProviderTestUpstream(t, nil, false, protocol.Available)
+	upstream, emit, sub := newAdmissionTestUpstream(t, nil, protocol.Available)
 	t.Cleanup(upstream.Stop)
 	startUpstream(t, upstream, sub)
 
@@ -671,14 +673,14 @@ func TestGenericUpstream_ReturningUpstreamPublishesItsInitialState(t *testing.T)
 	assert.False(t, ok, "a detected lower bound is forgotten")
 }
 
-// providerChecks is the three processors of the admission round with mocked answers.
-type providerChecks struct {
+// admissionChecks is the three processors of the admission round with mocked answers.
+type admissionChecks struct {
 	aggregator       *event_processors.UpstreamProcessorAggregator
 	labelsProcessor  *mocks.LabelsProcessorMock
 	methodsProcessor *mocks.MethodsProcessorMock
 }
 
-func newProviderChecks(t *testing.T, health protocol.AvailabilityStatus) *providerChecks {
+func newAdmissionChecks(t *testing.T, health protocol.AvailabilityStatus) *admissionChecks {
 	t.Helper()
 
 	validator := mocks.NewHealthValidatorMock()
@@ -701,7 +703,7 @@ func newProviderChecks(t *testing.T, health protocol.AvailabilityStatus) *provid
 	methodsProcessor.On("Subscribe", "id_methods").Return()
 	methodsProcessor.On("Stop").Return()
 
-	return &providerChecks{
+	return &admissionChecks{
 		aggregator: event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{
 			healthProcessor,
 			event_processors.NewLabelsEventProcessor(context.Background(), "id", labelsProcessor),
@@ -712,12 +714,11 @@ func newProviderChecks(t *testing.T, health protocol.AvailabilityStatus) *provid
 	}
 }
 
-// newProviderTestUpstream builds an upstream whose initial state has the config label
+// newAdmissionTestUpstream builds an upstream whose initial state has the config label
 // region=eu and the given status.
-func newProviderTestUpstream(
+func newAdmissionTestUpstream(
 	t *testing.T,
 	aggregator *event_processors.UpstreamProcessorAggregator,
-	admissionRound bool,
 	status protocol.AvailabilityStatus,
 ) (*upstreams.GenericUpstream, func(protocol.AbstractUpstreamStateEvent), *utils.Subscription[protocol.UpstreamEvent]) {
 	t.Helper()
@@ -731,20 +732,19 @@ func newProviderTestUpstream(
 	initialState.Labels.AddLabel("region", "eu")
 
 	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
-		Id:             "id",
-		Chain:          chains.ETHEREUM,
-		Config:         upConfig,
-		Index:          "00012",
-		State:          initialState,
-		Processors:     aggregator,
-		AdmissionRound: admissionRound,
+		Id:         "id",
+		Chain:      chains.ETHEREUM,
+		Config:     upConfig,
+		Index:      "00012",
+		State:      initialState,
+		Processors: aggregator,
 	})
 	return upstream, upstream.Emit, upstream.Subscribe(t.Name())
 }
 
-func TestGenericUpstream_ProviderFirstEventCarriesTheRound(t *testing.T) {
-	checks := newProviderChecks(t, protocol.Available)
-	upstream, _, sub := newProviderTestUpstream(t, checks.aggregator, true, protocol.Unavailable)
+func TestGenericUpstream_FirstEventCarriesTheAdmissionRound(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Available)
+	upstream, _, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
 	t.Cleanup(upstream.Stop)
 
 	upstream.Start()
@@ -762,9 +762,9 @@ func TestGenericUpstream_ProviderFirstEventCarriesTheRound(t *testing.T) {
 	assert.True(t, admitted.State.UpstreamMethods.HasMethod("eth_getLogs"))
 }
 
-func TestGenericUpstream_ProviderPublishesAFailedHealthCheckAsUnavailable(t *testing.T) {
-	checks := newProviderChecks(t, protocol.Unavailable)
-	upstream, _, sub := newProviderTestUpstream(t, checks.aggregator, true, protocol.Unavailable)
+func TestGenericUpstream_AFailedHealthCheckIsPublishedAsUnavailable(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Unavailable)
+	upstream, _, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
 	t.Cleanup(upstream.Stop)
 
 	upstream.Start()
@@ -774,9 +774,9 @@ func TestGenericUpstream_ProviderPublishesAFailedHealthCheckAsUnavailable(t *tes
 	assert.Equal(t, protocol.Unavailable, admitted.State.Status)
 }
 
-func TestGenericUpstream_ProviderReturnRunsTheRoundAgain(t *testing.T) {
-	checks := newProviderChecks(t, protocol.Available)
-	upstream, emit, sub := newProviderTestUpstream(t, checks.aggregator, true, protocol.Unavailable)
+func TestGenericUpstream_ReturnRunsTheAdmissionRoundAgain(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Available)
+	upstream, emit, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
 	t.Cleanup(upstream.Stop)
 	startUpstream(t, upstream, sub)
 	checks.labelsProcessor.AssertNumberOfCalls(t, "DetectOnce", 1)
@@ -795,8 +795,8 @@ func TestGenericUpstream_ProviderReturnRunsTheRoundAgain(t *testing.T) {
 
 // With every check disabled there is nothing to wait for and nothing that could ever move
 // the upstream out of Unavailable, so it starts Available and is admitted at once.
-func TestGenericUpstream_ProviderWithoutChecksIsAdmittedAtOnce(t *testing.T) {
-	upstream, _, sub := newProviderTestUpstream(t, nil, true, protocol.Available)
+func TestGenericUpstream_WithoutChecksIsAdmittedAtOnce(t *testing.T) {
+	upstream, _, sub := newAdmissionTestUpstream(t, nil, protocol.Available)
 	t.Cleanup(upstream.Stop)
 
 	upstream.Start()

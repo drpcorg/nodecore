@@ -30,9 +30,6 @@ type upstreamStatePipeline struct {
 
 	aggregator   *event_processors.UpstreamProcessorAggregator
 	requirements []processorRequirement
-	// admissionRound: the upstream's health, labels and methods are checked once before it
-	// is admitted (provider mode)
-	admissionRound bool
 }
 
 // newUpstreamStatePipeline also makes the pipeline the emitter of the aggregator's
@@ -44,22 +41,20 @@ func newUpstreamStatePipeline(
 	reducer *upstreamStateReducer,
 	aggregator *event_processors.UpstreamProcessorAggregator,
 	requirements []processorRequirement,
-	admissionRound bool,
 ) *upstreamStatePipeline {
 	current := utils.NewAtomic[protocol.UpstreamState]()
 	current.Store(initial)
 
 	pipeline := &upstreamStatePipeline{
-		upstreamId:     upstreamId,
-		chain:          chain,
-		events:         make(chan protocol.AbstractUpstreamStateEvent, 1000),
-		initial:        initial,
-		current:        current,
-		subs:           utils.NewSubscriptionManager[protocol.UpstreamEvent](fmt.Sprintf("%s_upstream", upstreamId)),
-		reducer:        reducer,
-		aggregator:     aggregator,
-		requirements:   requirements,
-		admissionRound: admissionRound,
+		upstreamId:   upstreamId,
+		chain:        chain,
+		events:       make(chan protocol.AbstractUpstreamStateEvent, 1000),
+		initial:      initial,
+		current:      current,
+		subs:         utils.NewSubscriptionManager[protocol.UpstreamEvent](fmt.Sprintf("%s_upstream", upstreamId)),
+		reducer:      reducer,
+		aggregator:   aggregator,
+		requirements: requirements,
 	}
 	aggregator.SetEmitter(pipeline.emit)
 	return pipeline
@@ -75,7 +70,7 @@ func (p *upstreamStatePipeline) emit(event protocol.AbstractUpstreamStateEvent) 
 // after the last one.
 //
 // The event that admits the upstream is prepared first (see prepareAdmission): everything that
-// remembers the node forgets it, and in provider mode the admission round fills the state.
+// remembers the node forgets it, and the admission round fills the state.
 //
 // Once the context is cancelled the loop acts on nothing more, so it starts no processor
 // after the upstream's teardown has stopped them.
