@@ -42,7 +42,7 @@ func logIndexRules(valid bool) string {
 	}
 	return fmt.Sprintf(`[
 		{"method":"eth_blockNumber","result":"0x10"},
-		{"method":"eth_getBlockByNumber","params":["0x10",true],"result":{"transactions":[{"hash":%q},{"hash":%q}]}},
+		{"method":"eth_getBlockByNumber","params":["0x10",false],"result":{"transactions":[%q,%q]}},
 		{"method":"eth_getTransactionReceipt","params":[%q],"result":{"logs":[{"logIndex":"0x0"},{"logIndex":"0x1"}]}},
 		{"method":"eth_getTransactionReceipt","params":[%q],"result":{"logs":[{"logIndex":%q}]}}
 	]`, logIndexTxA, logIndexTxB, logIndexTxA, logIndexTxB, secondFirst)
