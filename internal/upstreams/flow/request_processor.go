@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -304,10 +305,13 @@ func liveLowerBoundFromPrunedError(method string, param specs.MethodParam, respo
 		return protocol.LowerBoundData{}, false
 	}
 	block, ok := lowerBoundRequestBlock(param)
-	if !ok || block < 0 || currentHead == 0 || uint64(block) > currentHead {
+	// a failure at block 0 would publish 1, which the state reads as an archive reset
+	if !ok || block < 1 || currentHead == 0 || uint64(block) >= currentHead {
 		return protocol.LowerBoundData{}, false
 	}
-	return protocol.NewLowerBoundDataNow(block+1, boundType), true
+	bound := protocol.NewLowerBoundDataNow(block+1, boundType)
+	bound.Kind = protocol.LowerBoundLive
+	return bound, true
 }
 
 // stateMethods carry a block tag whose state the upstream must hold (dshackle's
@@ -350,23 +354,44 @@ func lowerBoundRequestBlock(param specs.MethodParam) (int64, bool) {
 	return 0, false
 }
 
+// prunedMarkers say the data is gone. Errors a node also sends for blocks it hasn't reached
+// ("header not found", "not executed yet") or for temporary trouble ("being pruned; retry") don't count.
+var prunedMarkers = []string{
+	"missing trie node",
+	"state is not available",
+	"required historical state unavailable",
+	"pruned history unavailable",
+	"old data not available due to pruning",
+	"insufficient changesets to revert",
+	"is pruned",
+	"has been pruned",
+}
+
+var prunedPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`historical state .*not available`),
+	regexp.MustCompile(`block #\d+ not found`), // trace clients report pruned trace history this way
+}
+
+var notYetMarkers = []string{"executed yet", "accepted yet", "during pipeline sync"}
+
 func isPrunedHistoryError(message string) bool {
 	message = strings.ToLower(message)
 	// A revert reason is arbitrary contract text and may embed any marker below.
 	if strings.Contains(message, "execution reverted") {
 		return false
 	}
-	prunedMarkers := []string{
-		"missing trie node",
-		"state is not available",
-		"required historical state unavailable",
-		"header not found",
-		"history has been pruned",
-		"block #", // trace clients report pruned trace history as "block #<n> not found"
-		"pruned",
+	for _, marker := range notYetMarkers {
+		if strings.Contains(message, marker) {
+			return false
+		}
 	}
 	for _, marker := range prunedMarkers {
 		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	for _, pattern := range prunedPatterns {
+		if pattern.MatchString(message) {
 			return true
 		}
 	}
