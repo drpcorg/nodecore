@@ -45,6 +45,8 @@ type LowerBoundSearchCalculator struct {
 	retryMaxDelay  time.Duration
 
 	lastBound atomic.Int64
+	// retest makes the searches split at the bound in use first (SetCurrentBound), so they can also go down
+	retest atomic.Bool
 }
 
 func NewLowerBoundSearchCalculator(
@@ -81,6 +83,20 @@ func NewLowerBoundSearchCalculatorWithOffset(
 		retryMaxDelay:     defaultLowerBoundSearchRetryMaxDelay,
 		allSupportedTypes: allSupportedTypes,
 	}
+}
+
+// SetCurrentBound gives the search the bound in use, a live one from a failed request included.
+func (c *LowerBoundSearchCalculator) SetCurrentBound(bound int64) {
+	c.lastBound.Store(bound)
+	c.retest.Store(true)
+}
+
+// CurrentBound is the bound the searches split at first, 0 when they don't re-test.
+func (c *LowerBoundSearchCalculator) CurrentBound() int64 {
+	if !c.retest.Load() {
+		return 0
+	}
+	return c.lastBound.Load()
 }
 
 func (c *LowerBoundSearchCalculator) DetectLowerBound(
@@ -185,8 +201,19 @@ func (c *LowerBoundSearchCalculator) DetectContiguousLowerBoundWithOffset(
 
 	good := latest
 	missing := int64(0)
+	// no data right below the bound in use: the gallop stops there, it can't jump over that hole
+	floor := int64(0)
+	if current := c.CurrentBound(); current > 1 && current <= latest {
+		if _, ok := hitNear(current - 1); !ok {
+			floor = current - 1
+		}
+	}
 	for step := int64(contiguousInitialStep); good > 1; step *= 2 {
 		next := max(1, good-step)
+		if next <= floor {
+			missing = floor
+			break
+		}
 		hit, ok := hitNear(next)
 		if !ok {
 			missing = next
@@ -265,6 +292,15 @@ func (c *LowerBoundSearchCalculator) detectPlain(cached, latest int64, hasData f
 	// The search still starts from the cached bound (bounds only move up), so steady-state cost
 	// is log2(latest-cached) probes per cycle.
 	state := c.initialRange(cached, latest)
+	if current := c.CurrentBound(); current > 1 && current <= latest {
+		// re-test: the first split is at the bound in use, not the middle; the block below it picks the side,
+		// so a bound from a failed request is checked and the bound can also go down
+		if hasData(current - 1) {
+			state = boundRange{left: 0, right: current - 2, current: current - 1}
+		} else {
+			state = boundRange{left: current, right: latest}
+		}
+	}
 	for !state.found {
 		if state.left > state.right {
 			converged, err := c.converge(state, hasData)

@@ -78,10 +78,10 @@ func newEvmLowerBoundDetectorWithSupportedTypes(
 }
 
 func (e *EvmLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	if results, ok := e.detectFromCapabilities(ctx); ok {
+	if results, ok := e.detectFromCapabilities(ctx); ok && e.takeReported(results) {
 		return results, nil
 	}
-	if results, ok := e.detectFromGoldBound(ctx); ok {
+	if results, ok := e.detectFromGoldBound(ctx); ok && e.takeReported(results) {
 		return results, nil
 	}
 	if e.MainBoundType == protocol.ReceiptsBound {
@@ -91,6 +91,28 @@ func (e *EvmLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protoco
 		return e.DetectContiguousLowerBoundWithOffset(ctx, e.fetchLatestHeight, e.probeBlockBody, evmLowerBoundMaxOffset)
 	}
 	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, e.fetchLatestHeight, e.probe)
+}
+
+func (e *EvmLowerBoundDetector) RetestedType() protocol.LowerBoundType {
+	return e.MainBoundType
+}
+
+// takeReported says whether a reported answer stands without a search: it must not go below the bound in use.
+func (e *EvmLowerBoundDetector) takeReported(results []protocol.LowerBoundData) bool {
+	return reportedAtOrAbove(results, e.MainBoundType, e.CurrentBound())
+}
+
+// reportedAtOrAbove says whether a reported answer keeps the main bound at or above current (0: no re-test).
+func reportedAtOrAbove(results []protocol.LowerBoundData, main protocol.LowerBoundType, current int64) bool {
+	if current <= 1 {
+		return true
+	}
+	for _, result := range results {
+		if result.Type == main {
+			return result.Bound >= current
+		}
+	}
+	return true
 }
 
 func (e *EvmLowerBoundDetector) probe(ctx context.Context, height int64) (bool, error) {

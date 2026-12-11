@@ -57,13 +57,9 @@ func lowerBoundChanged(state protocol.UpstreamState, event *protocol.LowerBoundU
 	return stateChanged(state)
 }
 
-// acceptableLowerBound says whether a bound may be stored. A repeat is not, and neither is
-// an update that must not be applied: a bound above the upstream head, or a value lower
-// than the current one unless it is the archive reset (1). These are the
-// LowerBoundProcessor.processBounds rules duplicated for live corrections
-// (request_processor.liveLowerBoundFromPrunedError), which bypass the processor; otherwise
-// the detector's next publish would undo them.
-// TODO: route live corrections through LowerBoundProcessor and drop this duplication.
+// acceptableLowerBound says whether a bound may be stored: not a repeat, nor one above the upstream head.
+// The lower-bound processor decides which bounds replace which; only a live correction comes here
+// directly (upstreams without a processor), and it only raises.
 func acceptableLowerBound(state protocol.UpstreamState, data protocol.LowerBoundData) bool {
 	if head := state.HeadData.Height; data.Type != protocol.SlotBound && head > 0 && data.Bound > int64(head) {
 		return false
@@ -75,12 +71,8 @@ func acceptableLowerBound(state protocol.UpstreamState, data protocol.LowerBound
 	if lowerBound == data {
 		return false
 	}
-	// a live bound only raises; it is provisional, so any detected bound replaces it, even a lower one
 	if data.Kind == protocol.LowerBoundLive {
 		return data.Bound > lowerBound.Bound
 	}
-	if lowerBound.Kind == protocol.LowerBoundLive {
-		return true
-	}
-	return data.Bound == 1 || data.Bound >= lowerBound.Bound
+	return true
 }

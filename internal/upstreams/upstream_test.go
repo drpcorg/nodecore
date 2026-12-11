@@ -686,3 +686,21 @@ func TestGenericUpstream_UpdateLowerBoundSkipsConfiguredTypes(t *testing.T) {
 	_, ok := upstream.GetUpstreamState().LowerBoundsInfo.GetLowerBound(protocol.StateBound)
 	assert.False(t, ok, "a configured state bound ignores live corrections")
 }
+
+func TestGenericUpstream_UpdateLowerBoundGoesThroughLowerBoundProcessor(t *testing.T) {
+	lowerBoundProcessor := mocks.NewLowerBoundProcessorMock()
+	eventProcessor := event_processors.NewGenericLowerBoundEventProcessor(context.Background(), "live", lowerBoundProcessor)
+	data := protocol.NewLowerBoundDataNow(500, protocol.StateBound)
+	lowerBoundProcessor.On("UpdateLiveBound", data).Return()
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id: "live", Chain: chains.ETHEREUM, Config: &config.Upstream{},
+		State:      protocol.UpstreamState{LowerBoundsInfo: protocol.NewLowerBoundInfo()},
+		Processors: event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{eventProcessor}),
+	})
+
+	upstream.UpdateLowerBound(data)
+
+	lowerBoundProcessor.AssertExpectations(t)
+	_, ok := upstream.GetUpstreamState().LowerBoundsInfo.GetLowerBound(protocol.StateBound)
+	assert.False(t, ok, "the processor publishes it, not the request path")
+}

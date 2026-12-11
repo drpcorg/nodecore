@@ -25,6 +25,10 @@ func (b *GenericLowerBoundEventProcessor) PredictLowerBound(boundType protocol.L
 	return b.lowerBoundProcessor.PredictLowerBound(boundType, timeOffset)
 }
 
+func (b *GenericLowerBoundEventProcessor) UpdateLiveBound(data protocol.LowerBoundData) {
+	b.lowerBoundProcessor.UpdateLiveBound(data)
+}
+
 func (b *GenericLowerBoundEventProcessor) Type() EventProcessorType {
 	return LowerBoundEventProcessorType
 }

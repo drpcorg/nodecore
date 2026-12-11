@@ -44,7 +44,7 @@ func TestLowerBoundChangedNeverLowersExceptArchiveReset(t *testing.T) {
 	assert.Equal(t, int64(93637370), boundOf(state, protocol.StateBound))
 
 	state = apply(state, protocol.NewLowerBoundData(93569024, 101, protocol.StateBound))
-	assert.Equal(t, int64(93637370), boundOf(state, protocol.StateBound), "lower republish is ignored")
+	assert.Equal(t, int64(93569024), boundOf(state, protocol.StateBound), "the processor decides, a lower bound is taken")
 
 	state = apply(state, protocol.NewLowerBoundData(93637400, 102, protocol.StateBound))
 	assert.Equal(t, int64(93637400), boundOf(state, protocol.StateBound), "higher bound is accepted")
@@ -183,8 +183,8 @@ func TestHandlersWithoutMemoryAskForNothingLater(t *testing.T) {
 	}
 }
 
-// A live bound from a failed request only raises; the next detected bound replaces it, lower or not.
-func TestLowerBoundChangedLiveIsProvisional(t *testing.T) {
+// A live bound sent straight to the state (no processor) only raises; processor bounds are taken as sent.
+func TestLowerBoundChangedLiveOnlyRaises(t *testing.T) {
 	apply := func(state protocol.UpstreamState, data protocol.LowerBoundData) protocol.UpstreamState {
 		return lowerBoundChanged(state, &protocol.LowerBoundUpstreamStateEvent{Data: data}).state
 	}
@@ -207,13 +207,7 @@ func TestLowerBoundChangedLiveIsProvisional(t *testing.T) {
 	state = apply(state, live(5000, 102))
 	assert.Equal(t, int64(5000), boundOf(state).Bound, "a live bound raises")
 
-	state = apply(state, live(4000, 103))
-	assert.Equal(t, int64(5000), boundOf(state).Bound, "a lower live bound is ignored")
-
 	state = apply(state, protocol.NewLowerBoundData(1000, 104, protocol.StateBound))
-	assert.Equal(t, int64(1000), boundOf(state).Bound, "the next detected bound replaces a live one")
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "a processor bound replaces it")
 	assert.Equal(t, protocol.LowerBoundDetected, boundOf(state).Kind)
-
-	state = apply(state, protocol.NewLowerBoundData(800, 105, protocol.StateBound))
-	assert.Equal(t, int64(1000), boundOf(state).Bound, "a lower detected bound is still ignored")
 }

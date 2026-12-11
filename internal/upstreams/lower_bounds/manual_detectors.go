@@ -91,6 +91,20 @@ func (f *typeFilter) SupportedTypes() []protocol.LowerBoundType {
 	return f.types
 }
 
+// RetestedType is UnknownBound when the wrapped detector doesn't re-test or its type is configured.
+func (f *typeFilter) RetestedType() protocol.LowerBoundType {
+	if retesting, ok := f.LowerBoundDetector.(RetestingDetector); ok && slices.Contains(f.types, retesting.RetestedType()) {
+		return retesting.RetestedType()
+	}
+	return protocol.UnknownBound
+}
+
+func (f *typeFilter) SetCurrentBound(bound int64) {
+	if retesting, ok := f.LowerBoundDetector.(RetestingDetector); ok {
+		retesting.SetCurrentBound(bound)
+	}
+}
+
 func (f *typeFilter) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
 	bounds, err := f.LowerBoundDetector.DetectLowerBound(ctx)
 	if err != nil {

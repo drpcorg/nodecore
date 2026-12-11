@@ -3,6 +3,7 @@ package lower_bounds
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
@@ -15,6 +16,7 @@ type LowerBoundProcessor interface {
 	utils.Lifecycle
 	Subscribe(name string) *utils.Subscription[protocol.LowerBoundData]
 	PredictLowerBound(boundType protocol.LowerBoundType, timeOffset int64) int64
+	UpdateLiveBound(data protocol.LowerBoundData)
 }
 
 type GenericLowerBoundProcessor struct {
@@ -26,6 +28,8 @@ type GenericLowerBoundProcessor struct {
 
 	lowerBoundsDetectors []LowerBoundDetector
 	lowerBounds          *LowerBounds
+	// mu keeps publishes in the order bounds are stored, so a stale detection never follows a live bound
+	mu sync.Mutex
 }
 
 func NewGenericLowerBoundProcessor(
@@ -140,13 +144,7 @@ func (b *GenericLowerBoundProcessor) Start() {
 					return
 				case lowerBound, ok := <-lowerBoundChan:
 					if ok {
-						// configured bounds repeat every 10s; WithManualBounds logs them once
-						event := log.Info()
-						if lowerBound.Kind != protocol.LowerBoundDetected {
-							event = log.Debug()
-						}
-						event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
-						b.subManager.Publish(lowerBound)
+						b.publishIfCurrent(lowerBound)
 					}
 				}
 			}
@@ -202,6 +200,16 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	detector LowerBoundDetector,
 	boundsChan chan protocol.LowerBoundData,
 ) {
+	// a re-testing detector splits its search at the bound in use, a live one included
+	retested := protocol.UnknownBound
+	var split protocol.LowerBoundData
+	var hasSplit bool
+	if retesting, ok := detector.(RetestingDetector); ok && retesting.RetestedType() != protocol.UnknownBound {
+		retested = retesting.RetestedType()
+		if split, hasSplit = b.lastBound(retested); hasSplit {
+			retesting.SetCurrentBound(split.Bound)
+		}
+	}
 	bounds, err := detector.DetectLowerBound(ctx)
 	if err != nil {
 		log.
@@ -215,23 +223,74 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	}
 
 	for _, data := range bounds {
-		var bound int64
-		lastBound, ok := b.lowerBounds.GetLastBound(data.Type)
-		if !ok {
-			bound = 0
-		} else {
-			bound = lastBound.Bound
+		last, ok := b.lastBound(data.Type)
+		if data.Type == retested {
+			// judged against the bound the search split at; a live bound that came later wins below
+			last, ok = split, hasSplit
 		}
-
-		if data.Bound >= bound || data.Bound == 1 {
-			b.publishBound(data, boundsChan)
+		if !acceptDetected(data, last, ok, data.Type == retested) {
+			continue
 		}
+		b.mu.Lock()
+		// a live bound may have arrived during the search
+		if current, has := b.lowerBounds.GetLastBound(data.Type); has && current != last && data.Bound < current.Bound {
+			b.mu.Unlock()
+			continue
+		}
+		b.lowerBounds.UpdateBound(data)
+		b.mu.Unlock()
+		boundsChan <- data
 	}
 }
 
-func (b *GenericLowerBoundProcessor) publishBound(data protocol.LowerBoundData, boundsChan chan protocol.LowerBoundData) {
+// acceptDetected says whether a detected bound replaces the last one. A lower value is taken when the
+// detector re-tested the bound (its search split there), or as the archive reset (1) over a detected bound.
+// A live bound otherwise stays: data below a hole doesn't count.
+func acceptDetected(data, last protocol.LowerBoundData, hasLast, retested bool) bool {
+	switch {
+	case !hasLast || data.Bound >= last.Bound:
+		return true
+	case retested:
+		return true
+	case last.Kind == protocol.LowerBoundLive:
+		return false
+	default:
+		return data.Bound == 1
+	}
+}
+
+func (b *GenericLowerBoundProcessor) lastBound(boundType protocol.LowerBoundType) (protocol.LowerBoundData, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lowerBounds.GetLastBound(boundType)
+}
+
+// publishIfCurrent publishes a detected bound unless a live bound replaced it after it was stored.
+func (b *GenericLowerBoundProcessor) publishIfCurrent(bound protocol.LowerBoundData) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if last, ok := b.lowerBounds.GetLastBound(bound.Type); ok && last != bound {
+		return
+	}
+	// configured bounds repeat every 10s; WithManualBounds logs them once
+	event := log.Info()
+	if bound.Kind != protocol.LowerBoundDetected {
+		event = log.Debug()
+	}
+	event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, bound.Type.String(), bound.Bound)
+	b.subManager.Publish(bound)
+}
+
+// UpdateLiveBound applies a bound from a failed request at once; it only raises the bound.
+func (b *GenericLowerBoundProcessor) UpdateLiveBound(data protocol.LowerBoundData) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if last, ok := b.lowerBounds.GetLastBound(data.Type); ok && data.Bound <= last.Bound {
+		return
+	}
 	b.lowerBounds.UpdateBound(data)
-	boundsChan <- data
+	log.Info().Msgf("upstream '%s' lower bound of type %s is %d (failed request)", b.upstreamId, data.Type.String(), data.Bound)
+	b.subManager.Publish(data)
 }
 
 var _ LowerBoundProcessor = (*GenericLowerBoundProcessor)(nil)

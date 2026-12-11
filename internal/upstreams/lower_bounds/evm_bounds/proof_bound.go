@@ -50,16 +50,21 @@ func NewEvmProofLowerBoundDetector(
 
 // WithCapabilities attaches the upstream-shared eth_capabilities cache. Detectors
 // without one (nil) go straight from the sync status to the search.
+func (e *EvmProofLowerBoundDetector) RetestedType() protocol.LowerBoundType {
+	return protocol.ProofBound
+}
+
 func (e *EvmProofLowerBoundDetector) WithCapabilities(capabilities *EvmCapabilities) *EvmProofLowerBoundDetector {
 	e.capabilities = capabilities
 	return e
 }
 
 func (e *EvmProofLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	if bound, ok := e.detectFromProofsSyncStatus(ctx); ok {
+	current := e.CurrentBound()
+	if bound, ok := e.detectFromProofsSyncStatus(ctx); ok && (current <= 1 || bound >= current) {
 		return e.LowerBoundResults(bound), nil
 	}
-	if results, ok := e.detectFromCapabilities(ctx); ok {
+	if results, ok := e.detectFromCapabilities(ctx); ok && reportedAtOrAbove(results, protocol.ProofBound, current) {
 		return results, nil
 	}
 	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, e.fetchLatestHeight, e.hasProof)

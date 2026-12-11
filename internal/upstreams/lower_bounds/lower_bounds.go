@@ -36,7 +36,9 @@ func (lb *LowerBounds) UpdateBound(newBound protocol.LowerBoundData) {
 	}
 
 	lastBound := coeffs.getLastBound()
-	if newBound.Timestamp == lastBound.Timestamp {
+	// a live bound and the bound that replaces it restart the prediction, even within the same second
+	restart := newBound.Kind == protocol.LowerBoundLive || lastBound.Kind == protocol.LowerBoundLive
+	if newBound.Timestamp == lastBound.Timestamp && !restart {
 		return
 	}
 
@@ -44,7 +46,7 @@ func (lb *LowerBounds) UpdateBound(newBound protocol.LowerBoundData) {
 	case isFlat(newBound):
 		lb.resetBound(coeffs, newBound, 0.0, float64(newBound.Bound))
 
-	case newBound.Bound < lastBound.Bound || newBound.Bound-lastBound.Bound >= 100000:
+	case restart || newBound.Bound < lastBound.Bound || newBound.Bound-lastBound.Bound >= 100000:
 		lb.resetBound(coeffs, newBound, lb.averageSpeed, lb.calculateB(newBound))
 
 	default:

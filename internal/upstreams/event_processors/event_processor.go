@@ -75,6 +75,20 @@ func (u *UpstreamProcessorAggregator) PredictLowerBound(boundType protocol.Lower
 	return lowerBoundProcessor.PredictLowerBound(boundType, timeOffset)
 }
 
+// UpdateLiveLowerBound hands a bound from a failed request to the lower-bound processor; false if there is none.
+func (u *UpstreamProcessorAggregator) UpdateLiveLowerBound(data protocol.LowerBoundData) bool {
+	processor, ok := u.eventProcessors[LowerBoundEventProcessorType]
+	if !ok {
+		return false
+	}
+	live, ok := processor.(interface{ UpdateLiveBound(protocol.LowerBoundData) })
+	if !ok {
+		return false
+	}
+	live.UpdateLiveBound(data)
+	return true
+}
+
 func (u *UpstreamProcessorAggregator) ValidateSettings(ctx context.Context) (validations.ValidationSettingResult, bool) {
 	if processor, ok := u.eventProcessors[SettingsValidatorProcessorType]; ok {
 		if settingsProcessor, ok := processor.(SettingsEventProcessor); ok {

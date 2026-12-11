@@ -71,6 +71,10 @@ func (m *LowerBoundProcessorMock) PredictLowerBound(boundType protocol.LowerBoun
 	return args.Get(0).(int64)
 }
 
+func (m *LowerBoundProcessorMock) UpdateLiveBound(data protocol.LowerBoundData) {
+	m.Called(data)
+}
+
 func (m *LowerBoundProcessorMock) Publish(data protocol.LowerBoundData) {
 	m.subManager.Publish(data)
 }

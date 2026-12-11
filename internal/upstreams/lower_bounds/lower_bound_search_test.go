@@ -289,3 +289,69 @@ func TestLowerBoundSearchStopsRetryingOnContextCancellation(t *testing.T) {
 	assert.LessOrEqual(t, attempts.Load(), int64(2))
 	assert.Less(t, time.Since(start), time.Second)
 }
+
+// data at [100, 1000) and (5000, 10000]: a hole in between
+func hasDataAroundHole(height int64) bool {
+	return (height >= 100 && height < 1000) || height > 5000
+}
+
+// A request failed at 3000, so the bound in use is 3001. Splitting there finds no data at 3000 and
+// searches only above it: the start of the range that ends at the head, not the data below the hole.
+func TestLowerBoundSearchSplitsAtCurrentBound(t *testing.T) {
+	calculator := plainCalculator()
+	calculator.SetCurrentBound(3001)
+	calls := make([]int64, 0)
+
+	result, err := calculator.DetectLowerBound(
+		context.Background(),
+		func(context.Context) (int64, error) { return 10000, nil },
+		func(_ context.Context, height int64) (bool, error) {
+			calls = append(calls, height)
+			return hasDataAroundHole(height), nil
+		},
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(5001), result[0].Bound)
+	assert.Equal(t, int64(3000), calls[0], "the first split is at the bound in use")
+	for _, height := range calls[1:] {
+		assert.Greater(t, height, int64(3000))
+	}
+}
+
+// The failed block has data again: the split sends the search below the bound in use.
+func TestLowerBoundSearchSplitAtCurrentBoundMayGoDown(t *testing.T) {
+	calculator := plainCalculator()
+	calculator.SetCurrentBound(900)
+
+	result, err := calculator.DetectLowerBound(
+		context.Background(),
+		func(context.Context) (int64, error) { return 10000, nil },
+		func(_ context.Context, height int64) (bool, error) { return height >= 100, nil },
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), result[0].Bound)
+}
+
+// The gallop from the head jumps over a hole narrower than its step; a miss right below the
+// bound in use stops it there.
+func TestContiguousLowerBoundStopsAtMissBelowCurrentBound(t *testing.T) {
+	probe := func(_ context.Context, height int64) (lower_bounds.ContiguousProbeResult, error) {
+		if height >= 2000 && height <= 3000 {
+			return lower_bounds.ProbeMiss, nil
+		}
+		return lower_bounds.ProbeHit, nil
+	}
+	latest := func(context.Context) (int64, error) { return 100000, nil }
+
+	calculator := plainCalculator()
+	result, err := calculator.DetectContiguousLowerBound(context.Background(), latest, probe)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), result[0].Bound, "without a bound in use the gallop misses the hole")
+
+	calculator.SetCurrentBound(2501)
+	result, err = calculator.DetectContiguousLowerBound(context.Background(), latest, probe)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3001), result[0].Bound)
+}
