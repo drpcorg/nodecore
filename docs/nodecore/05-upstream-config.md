@@ -175,6 +175,28 @@ This mode is the right choice when upstreams are self-hosted or unmetered, when 
 | `compatible-clients.enabled` | `false` (off) | `true` (on) |
 | `chain-defaults.<chain>.dispatch.*` | `false` (off) | `true` (on) |
 
+## Admission of an upstream
+
+An upstream becomes visible to routing, and to anything that reads the state nodecore publishes for its upstreams, when it is **admitted**. That happens once its settings are found valid: at startup, and again every time it comes back after being removed for a fatal settings error (for example a wrong chain id). Both go the same way, in every mode.
+
+### The admission round
+
+Before an upstream is admitted, nodecore runs the checks that are enabled for it once and publishes the upstream with their results:
+
+- **What the round checks.** Health validation, label detection and method detection, each only when it is enabled for the upstream. They run once, concurrently. Each check bounds its own requests with `internal-timeout`; the round has no deadline of its own and is not retried.
+- **What is published.** The first published state already carries the health verdict, the detected labels and the method set without the methods the node does not serve.
+- **A check that fails does not hold the upstream back.** A failed health check publishes the upstream as `Unavailable`, a label detector that fails adds nothing or the value its failure maps to (the archive detector, for example, reports `archive=false` when its probe fails), and method detection without an answer leaves the full method set. The periodic checks correct this later.
+- **What is not part of the round.** The head, the finalized and safe blocks, the capabilities and the lower bounds. Their tracking starts when the upstream is admitted, so it is first published without a head.
+- **Disabled checks are skipped.** With none of the three enabled the upstream is admitted at once, with status `Available`, every method of the chain's spec and only the labels from the config. In `default` mode label and method detection are off unless enabled, so the round is at most a health check there, and on the chains whose health validators are off by default (EVM among them) it has nothing to do.
+
+The periodic checks start at admission and repeat the round's requests once. Normally their answers equal what is already published. A check that fails on that pass can change it until its next run: a method detector that does not answer no longer removes the methods it removed in the round, and a failed archive probe reports `archive=false`.
+
+### A returning upstream starts from scratch
+
+An upstream that was removed and later passes validation again does not keep the state it was removed with. Before its admission round the published state goes back to the initial one: the labels from the config only, no lower bounds, no finalized or safe block, no capabilities, no banned methods, the full method set. The checks that never accept a lower value (the lower bounds, the finalized and safe block) start over as well, so a node that was re-synced or replaced behind the same URL is tracked from its real values. The round then fills the state again with the results of the checks that are enabled, exactly as at startup; the lower bounds follow after their usual detection delay.
+
+Not everything nodecore knows about the node's software is forgotten. For example, whether an EVM node serves `eth_capabilities` is asked again only once an hour, so after a node is replaced its lower bounds can be found the slower way for up to that long.
+
 ## compatible-clients
 
 nodecore can refuse upstreams that run a node client version known to be broken. The rules come from [`compatible-clients.yaml`](https://github.com/drpcorg/public/blob/main/compatible-clients.yaml) in `drpcorg/public`: a copy is embedded at build time, and the running process refreshes it from a URL so a newly blacklisted version takes effect without a redeploy.

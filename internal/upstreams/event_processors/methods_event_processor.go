@@ -51,6 +51,23 @@ func (m *MethodsEventProcessor) Running() bool {
 	return m.lifecycle.Running()
 }
 
+// Reset makes the methods processor's detectors forget what they remember about the node.
+func (m *MethodsEventProcessor) Reset() {
+	if resetter, ok := m.methodsProcessor.(utils.Resetter); ok {
+		resetter.Reset()
+	}
+}
+
+// CheckOnce detects the unsupported methods once. Without an answer from any detector it
+// returns nothing, which leaves the upstream with the full method set of its spec.
+func (m *MethodsEventProcessor) CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
+	unsupported, answered := m.methodsProcessor.DetectOnce(ctx)
+	if !answered {
+		return nil
+	}
+	return []protocol.AbstractUpstreamStateEvent{&protocol.UnsupportedMethodsUpstreamStateEvent{Methods: unsupported}}
+}
+
 func (m *MethodsEventProcessor) SetEmitter(emitter Emitter) {
 	m.emitter = emitter
 }
@@ -76,3 +93,5 @@ func NewMethodsEventProcessor(
 }
 
 var _ UpstreamStateEventProcessor = (*MethodsEventProcessor)(nil)
+var _ AdmissionCheck = (*MethodsEventProcessor)(nil)
+var _ utils.Resetter = (*MethodsEventProcessor)(nil)

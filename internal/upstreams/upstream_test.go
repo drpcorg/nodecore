@@ -21,6 +21,7 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -541,6 +542,8 @@ func mustNewUpstreamMethods(t *testing.T, methodsConfig *config.MethodsConfig) m
 
 func TestGenericUpstreamStartsMethodsDetectionAndNarrowsTheMethodSet(t *testing.T) {
 	methodsProcessor := mocks.NewMethodsProcessorMock()
+	// the admission round asks once; no detector has an answer yet
+	methodsProcessor.On("DetectOnce", mock.Anything).Return(nil, false)
 	methodsProcessor.On("Start").Return()
 	methodsProcessor.On("Subscribe", "id_methods").Return()
 	methodsProcessor.On("Stop").Return()
@@ -618,9 +621,10 @@ func TestNewGenericUpstreamWithParams_ConstructsFromIdAndChainOnly(t *testing.T)
 	assert.Equal(t, uint64(0), upstream.GetCurrentHeadHeight())
 }
 
-// On a chain that pauses its head while syncing, an upstream that returns while the probes
-// still say syncing must not get its head back until a verdict says otherwise.
-func TestGenericUpstream_ReturningWhileSyncingKeepsHeadPaused(t *testing.T) {
+// A return is a first start again: the syncing verdict the upstream was removed with is
+// forgotten, so on a chain that pauses its head while syncing the head runs until the next
+// verdict says syncing.
+func TestGenericUpstream_ReturningUpstreamForgetsTheSyncingVerdict(t *testing.T) {
 	headProcessor := newHeadProcessorStub()
 	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{headProcessor})
 	upstream, emit, sub := newTestGenericUpstreamWithHeadPause(t, nil, nil, aggregator, true)
@@ -629,16 +633,177 @@ func TestGenericUpstream_ReturningWhileSyncingKeepsHeadPaused(t *testing.T) {
 
 	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
 	_ = nextUpstreamEvent(t, sub)
+	require.False(t, headProcessor.Running())
 	emit(&protocol.FatalErrorUpstreamStateEvent{})
 	_ = nextUpstreamEvent(t, sub)
 	emit(&protocol.ValidUpstreamStateEvent{})
-	_ = nextUpstreamEvent(t, sub)
-	assert.Equal(t, int32(1), headProcessor.starts.Load(), "the last verdict is still syncing")
-	assert.False(t, headProcessor.Running())
+	returned, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok)
+	assert.Equal(t, protocol.Available, returned.State.Status)
+	assert.Equal(t, int32(2), headProcessor.starts.Load(), "the syncing verdict is forgotten")
+	assert.True(t, headProcessor.Running())
 
-	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Available})
+	emit(&protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
 	_ = nextUpstreamEvent(t, sub)
-	assert.Equal(t, int32(2), headProcessor.starts.Load())
+	assert.False(t, headProcessor.Running())
+}
+
+func TestGenericUpstream_ReturningUpstreamPublishesItsInitialState(t *testing.T) {
+	upstream, emit, sub := newAdmissionTestUpstream(t, nil, protocol.Available)
+	t.Cleanup(upstream.Stop)
+	startUpstream(t, upstream, sub)
+
+	emit(&protocol.LabelsUpstreamStateEvent{Labels: lo.T2("client_type", "geth")})
+	_ = nextUpstreamEvent(t, sub)
+	emit(&protocol.LowerBoundUpstreamStateEvent{Data: protocol.NewLowerBoundDataNow(100, protocol.StateBound)})
+	_ = nextUpstreamEvent(t, sub)
+	emit(&protocol.FatalErrorUpstreamStateEvent{})
+	require.IsType(t, &protocol.RemoveUpstreamEvent{}, nextUpstreamEvent(t, sub).EventType)
+
+	emit(&protocol.ValidUpstreamStateEvent{})
+
+	returned, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok)
+	region, ok := returned.State.Labels.GetLabel("region")
+	assert.True(t, ok, "a label from the config is part of the initial state")
+	assert.Equal(t, "eu", region)
+	_, ok = returned.State.Labels.GetLabel("client_type")
+	assert.False(t, ok, "a detected label is forgotten")
+	_, ok = returned.State.LowerBoundsInfo.GetLowerBound(protocol.StateBound)
+	assert.False(t, ok, "a detected lower bound is forgotten")
+}
+
+// admissionChecks is the three processors of the admission round with mocked answers.
+type admissionChecks struct {
+	aggregator       *event_processors.UpstreamProcessorAggregator
+	labelsProcessor  *mocks.LabelsProcessorMock
+	methodsProcessor *mocks.MethodsProcessorMock
+}
+
+func newAdmissionChecks(t *testing.T, health protocol.AvailabilityStatus) *admissionChecks {
+	t.Helper()
+
+	validator := mocks.NewHealthValidatorMock()
+	validator.On("Validate", mock.Anything).Return(health)
+	healthProcessor := event_processors.NewGenericHealthEventProcessor(
+		context.Background(), "id", testUpstreamOptions(),
+		validations.NewHealthValidationProcessor([]validations.Validator[protocol.AvailabilityStatus]{validator}),
+	)
+	require.NotNil(t, healthProcessor)
+
+	labelsProcessor := mocks.NewLabelsProcessorMock()
+	labelsProcessor.On("DetectOnce", mock.Anything).Return([]lo.Tuple2[string, string]{lo.T2("client_type", "geth")})
+	labelsProcessor.On("Start").Return()
+	labelsProcessor.On("Subscribe", "id_labels").Return()
+	labelsProcessor.On("Stop").Return()
+
+	methodsProcessor := mocks.NewMethodsProcessorMock()
+	methodsProcessor.On("DetectOnce", mock.Anything).Return(mapset.NewThreadUnsafeSet("eth_call"), true)
+	methodsProcessor.On("Start").Return()
+	methodsProcessor.On("Subscribe", "id_methods").Return()
+	methodsProcessor.On("Stop").Return()
+
+	return &admissionChecks{
+		aggregator: event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{
+			healthProcessor,
+			event_processors.NewLabelsEventProcessor(context.Background(), "id", labelsProcessor),
+			event_processors.NewMethodsEventProcessor(context.Background(), "id", methodsProcessor),
+		}),
+		labelsProcessor:  labelsProcessor,
+		methodsProcessor: methodsProcessor,
+	}
+}
+
+// newAdmissionTestUpstream builds an upstream whose initial state has the config label
+// region=eu and the given status.
+func newAdmissionTestUpstream(
+	t *testing.T,
+	aggregator *event_processors.UpstreamProcessorAggregator,
+	status protocol.AvailabilityStatus,
+) (*upstreams.GenericUpstream, func(protocol.AbstractUpstreamStateEvent), *utils.Subscription[protocol.UpstreamEvent]) {
+	t.Helper()
+	loadMethodSpecs(t)
+
+	upConfig := newUpstreamConfig(nil)
+	initialState := protocol.DefaultUpstreamState(
+		mustNewUpstreamMethods(t, upConfig.Methods), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil,
+	)
+	initialState.Status = status
+	initialState.Labels.AddLabel("region", "eu")
+
+	upstream := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "id",
+		Chain:      chains.ETHEREUM,
+		Config:     upConfig,
+		Index:      "00012",
+		State:      initialState,
+		Processors: aggregator,
+	})
+	return upstream, upstream.Emit, upstream.Subscribe(t.Name())
+}
+
+func TestGenericUpstream_FirstEventCarriesTheAdmissionRound(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Available)
+	upstream, _, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
+	t.Cleanup(upstream.Stop)
+
+	upstream.Start()
+
+	admitted, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok, "nothing is published before the admission")
+	assert.Equal(t, protocol.Available, admitted.State.Status)
+	clientType, ok := admitted.State.Labels.GetLabel("client_type")
+	assert.True(t, ok)
+	assert.Equal(t, "geth", clientType)
+	region, ok := admitted.State.Labels.GetLabel("region")
+	assert.True(t, ok)
+	assert.Equal(t, "eu", region)
+	assert.False(t, admitted.State.UpstreamMethods.HasMethod("eth_call"))
+	assert.True(t, admitted.State.UpstreamMethods.HasMethod("eth_getLogs"))
+}
+
+func TestGenericUpstream_AFailedHealthCheckIsPublishedAsUnavailable(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Unavailable)
+	upstream, _, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
+	t.Cleanup(upstream.Stop)
+
+	upstream.Start()
+
+	admitted, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok, "a failed check does not hold the upstream back")
+	assert.Equal(t, protocol.Unavailable, admitted.State.Status)
+}
+
+func TestGenericUpstream_ReturnRunsTheAdmissionRoundAgain(t *testing.T) {
+	checks := newAdmissionChecks(t, protocol.Available)
+	upstream, emit, sub := newAdmissionTestUpstream(t, checks.aggregator, protocol.Unavailable)
+	t.Cleanup(upstream.Stop)
+	startUpstream(t, upstream, sub)
+	checks.labelsProcessor.AssertNumberOfCalls(t, "DetectOnce", 1)
+
+	emit(&protocol.FatalErrorUpstreamStateEvent{})
+	require.IsType(t, &protocol.RemoveUpstreamEvent{}, nextUpstreamEvent(t, sub).EventType)
+	emit(&protocol.ValidUpstreamStateEvent{})
+
+	returned, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok)
+	assert.Equal(t, protocol.Available, returned.State.Status)
+	assert.False(t, returned.State.UpstreamMethods.HasMethod("eth_call"))
+	checks.labelsProcessor.AssertNumberOfCalls(t, "DetectOnce", 2)
+	checks.methodsProcessor.AssertNumberOfCalls(t, "DetectOnce", 2)
+}
+
+// With every check disabled there is nothing to wait for and nothing that could ever move
+// the upstream out of Unavailable, so it starts Available and is admitted at once.
+func TestGenericUpstream_WithoutChecksIsAdmittedAtOnce(t *testing.T) {
+	upstream, _, sub := newAdmissionTestUpstream(t, nil, protocol.Available)
+	t.Cleanup(upstream.Stop)
+
+	upstream.Start()
+
+	admitted, ok := nextUpstreamEvent(t, sub).EventType.(*protocol.ValidUpstreamEvent)
+	require.True(t, ok)
+	assert.Equal(t, protocol.Available, admitted.State.Status)
 }
 
 func TestGenericUpstream_BareUpstreamStartsAndStops(t *testing.T) {

@@ -120,6 +120,17 @@ func (b *GenericLowerBoundProcessor) PredictLowerBound(bt protocol.LowerBoundTyp
 	return b.lowerBounds.PredictNextBound(bt, timeOffset)
 }
 
+// Reset forgets every bound this processor has published and tells its detectors to forget
+// theirs. Without it a bound lower than the last one is never published again.
+func (b *GenericLowerBoundProcessor) Reset() {
+	b.lowerBounds.Reset()
+	for _, detector := range b.lowerBoundsDetectors {
+		if resetter, ok := detector.(utils.Resetter); ok {
+			resetter.Reset()
+		}
+	}
+}
+
 func (b *GenericLowerBoundProcessor) Start() {
 	b.lifecycle.Start(func(ctx context.Context) (func(), error) {
 		// lo.FanIn over zero channels yields a closed channel, the select below would spin on it
@@ -203,6 +214,11 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	boundsChan chan protocol.LowerBoundData,
 ) {
 	bounds, err := detector.DetectLowerBound(ctx)
+	if ctx.Err() != nil {
+		// a cancelled detection has no verdict. Stop does not wait for it, so it can end
+		// after a Reset, and publishing its result would bring back what the reset cleared
+		return
+	}
 	if err != nil {
 		log.
 			Error().
@@ -235,3 +251,4 @@ func (b *GenericLowerBoundProcessor) publishBound(data protocol.LowerBoundData, 
 }
 
 var _ LowerBoundProcessor = (*GenericLowerBoundProcessor)(nil)
+var _ utils.Resetter = (*GenericLowerBoundProcessor)(nil)

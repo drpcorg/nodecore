@@ -13,6 +13,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/internal/upstreams/validations/aptos_validations"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -115,6 +116,12 @@ func (a *AptosLowerBoundDetector) fallback(reason error) []protocol.LowerBoundDa
 	return []protocol.LowerBoundData{protocol.NewLowerBoundDataNow(0, protocol.UnknownBound)}
 }
 
+// Reset forgets the bounds kept for the case a later request fails.
+func (a *AptosLowerBoundDetector) Reset() {
+	a.lastVersion.Store(0)
+	a.lastBlock.Store(0)
+}
+
 func (a *AptosLowerBoundDetector) SupportedTypes() []protocol.LowerBoundType {
 	return []protocol.LowerBoundType{protocol.SlotBound, protocol.BlockBound, protocol.UnknownBound}
 }
@@ -131,3 +138,4 @@ func (a *AptosLowerBoundDetector) fetchLedgerInfo(ctx context.Context) (*aptos_v
 }
 
 var _ lower_bounds.LowerBoundDetector = (*AptosLowerBoundDetector)(nil)
+var _ utils.Resetter = (*AptosLowerBoundDetector)(nil)

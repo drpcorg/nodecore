@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -44,6 +45,8 @@ type upstreamStateReducer struct {
 	handlers []eventHandler
 	// reporters are the rules that know whether a run condition holds
 	reporters []conditionReporter
+	// resetters are the rules that hold memory about the node
+	resetters []utils.Resetter
 }
 
 // newUpstreamStateReducer builds the reducer with the table of handlers: the one place that
@@ -66,6 +69,7 @@ func newUpstreamStateReducer(upstreamId string, availability *availabilityRule, 
 			on(lowerBoundChanged),         // LowerBound
 		},
 		reporters: []conditionReporter{availability},
+		resetters: []utils.Resetter{availability, upstreamMethods},
 	}
 }
 
@@ -122,6 +126,14 @@ func (r *upstreamStateReducer) conditions() runConditions {
 		held |= reporter.conditions()
 	}
 	return held
+}
+
+// reset makes every rule forget what it has learned about the node. Admission is not
+// memory about the node and is left as it is.
+func (r *upstreamStateReducer) reset() {
+	for _, resetter := range r.resetters {
+		resetter.Reset()
+	}
 }
 
 // gate is the only place where admission meets a change: the change is always kept, and it

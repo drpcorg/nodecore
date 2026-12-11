@@ -355,3 +355,33 @@ func receiptBlockHex(request protocol.RequestHolder) (string, error) {
 	}
 	return blockHex, nil
 }
+
+// An upstream that returns is published without its detected labels, so the detector must
+// scan on its next call and not wait for the fifth one.
+func TestEthHLTxLabelsDetectorResetMakesTheNextCallScan(t *testing.T) {
+	latestBlockRequest, err := protocol.NewInternalUpstreamJsonRpcRequest("eth_blockNumber", nil, chains.HYPERLIQUID)
+	require.NoError(t, err)
+
+	connector := mocks.NewConnectorMock()
+	connector.On("GetUrl").Return("https://hl.example.com")
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(test_utils.UpstreamJsonRpcRequestMatcher(latestBlockRequest))).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`"0x12c"`), protocol.JsonRpc)).
+		Twice()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchAnyHLReceiptRequest)).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`[]`), protocol.JsonRpc))
+	scanned := map[string]string{
+		"include_hl_native_tx": "false",
+		"exclude_hl_native_tx": "true",
+	}
+
+	detector := eth_labels.NewEthHLTxLabelsDetector("upstream-id", chains.HYPERLIQUID, time.Second, connector)
+	require.Equal(t, scanned, detector.DetectLabels(context.Background()))
+	require.Nil(t, detector.DetectLabels(context.Background()), "the second call is skipped")
+
+	detector.Reset()
+
+	assert.Equal(t, scanned, detector.DetectLabels(context.Background()))
+	connector.AssertExpectations(t)
+}

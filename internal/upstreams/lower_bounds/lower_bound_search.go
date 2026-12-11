@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/rs/zerolog/log"
@@ -112,9 +113,20 @@ func (c *LowerBoundSearchCalculator) DetectLowerBound(
 	if err != nil {
 		return nil, err
 	}
+	// once the context is cancelled every probe fails, so the search ends on the last block
+	// it confirmed, which is too high: that is not a verdict and must not be remembered
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	c.lastBound.Store(bound)
 
 	return c.lowerBoundResults(bound), nil
+}
+
+// Reset forgets the last found bound, so the next search starts from the beginning of the
+// chain and not from where the previous one ended.
+func (c *LowerBoundSearchCalculator) Reset() {
+	c.lastBound.Store(0)
 }
 
 // ContiguousProbeResult is a probe verdict for DetectContiguousLowerBound. ProbeEmpty means the
@@ -419,3 +431,5 @@ func createLowerBoundSearchRetryPolicy[T any](
 
 	return retryPolicy.Build()
 }
+
+var _ utils.Resetter = (*LowerBoundSearchCalculator)(nil)

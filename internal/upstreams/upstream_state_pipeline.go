@@ -20,7 +20,10 @@ type upstreamStatePipeline struct {
 	upstreamId string
 	chain      chains.Chain
 
-	events  chan protocol.AbstractUpstreamStateEvent
+	events chan protocol.AbstractUpstreamStateEvent
+	// initial is the state the upstream is built with, and the one it goes back to every
+	// time it is admitted. The handlers copy before they write, so it is never changed.
+	initial protocol.UpstreamState
 	current *utils.Atomic[protocol.UpstreamState]
 	subs    *utils.SubscriptionManager[protocol.UpstreamEvent]
 	reducer *upstreamStateReducer
@@ -46,6 +49,7 @@ func newUpstreamStatePipeline(
 		upstreamId:   upstreamId,
 		chain:        chain,
 		events:       make(chan protocol.AbstractUpstreamStateEvent, 1000),
+		initial:      initial,
 		current:      current,
 		subs:         utils.NewSubscriptionManager[protocol.UpstreamEvent](fmt.Sprintf("%s_upstream", upstreamId)),
 		reducer:      reducer,
@@ -64,6 +68,9 @@ func (p *upstreamStatePipeline) emit(event protocol.AbstractUpstreamStateEvent) 
 // drives the processors before it publishes: whatever just-started processors emit waits in
 // the channel, so subscribers see "admitted" before the first state update and "removed"
 // after the last one.
+//
+// The event that admits the upstream is prepared first (see prepareAdmission): everything that
+// remembers the node forgets it, and the admission round fills the state.
 //
 // Once the context is cancelled the loop acts on nothing more, so it starts no processor
 // after the upstream's teardown has stopped them.
@@ -87,6 +94,13 @@ func (p *upstreamStatePipeline) run(ctx context.Context) {
 			// the cancellation
 			if ctx.Err() != nil {
 				return
+			}
+			if p.admits(event) {
+				p.prepareAdmission(ctx)
+				// a Stop during the admission round cancels it
+				if ctx.Err() != nil {
+					return
+				}
 			}
 			next := p.reducer.apply(p.current.Load(), event)
 

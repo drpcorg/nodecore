@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const (
@@ -150,3 +151,4 @@ func (r evmRpcClient) call(ctx context.Context, method string, params any) ([]by
 }
 
 var _ lower_bounds.LowerBoundDetector = (*EvmLowerBoundDetector)(nil)
+var _ utils.Resetter = (*EvmLowerBoundDetector)(nil)

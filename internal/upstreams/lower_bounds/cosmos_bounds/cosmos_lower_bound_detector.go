@@ -11,6 +11,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const cosmosLowerBoundPeriod = 3 * time.Minute
@@ -126,3 +127,4 @@ var prunedHints = []string{
 }
 
 var _ lower_bounds.LowerBoundDetector = (*CosmosLowerBoundDetector)(nil)
+var _ utils.Resetter = (*CosmosLowerBoundDetector)(nil)

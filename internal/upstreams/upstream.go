@@ -119,6 +119,7 @@ func NewGenericUpstream(
 			CreateCapEventProcessor(ctx, conf, specifics.probe, creationData.upstreamConnectorsInfo, creationData.upstreamMethods, headProcessor),
 		},
 	)
+	initialState.Status = startingStatus(processorAggregator)
 
 	return assembleUpstream(upstreamParts{
 		ctx:                   ctx,

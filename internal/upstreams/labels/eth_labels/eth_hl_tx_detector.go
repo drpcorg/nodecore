@@ -15,6 +15,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/labels"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 )
@@ -118,6 +119,13 @@ func (e *EthHLTxLabelsDetector) DetectLabels(ctx context.Context) map[string]str
 	}
 }
 
+// Reset starts the count of calls over, so the next call scans. The detected labels of an
+// upstream that returns are gone from its state, and without this they would come back
+// only with the next scan, up to four calls later.
+func (e *EthHLTxLabelsDetector) Reset() {
+	e.detectCount.Store(0)
+}
+
 func NewEthHLTxLabelsDetector(
 	upstreamId string,
 	chain chains.Chain,
@@ -196,3 +204,4 @@ func isZeroQuantity(hex string) bool {
 }
 
 var _ labels.LabelsDetector = (*EthHLTxLabelsDetector)(nil)
+var _ utils.Resetter = (*EthHLTxLabelsDetector)(nil)

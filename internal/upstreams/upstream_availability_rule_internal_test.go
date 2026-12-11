@@ -87,3 +87,26 @@ func TestAvailabilityRuleWithoutAVerdictIsSynced(t *testing.T) {
 
 	assert.Equal(t, syncedCondition, rule.conditions())
 }
+
+func TestAvailabilityRuleResetGoesBackToTheInitialVerdict(t *testing.T) {
+	rule := newAvailabilityRule(protocol.Unavailable, 6)
+	state := testUpstreamState()
+	state = rule.probeVerdict(state, &protocol.StatusUpstreamStateEvent{Status: protocol.Available}).state
+	state = rule.lagChanged(state, &protocol.HeadLagUpstreamStateEvent{Lag: 10}).state
+	require.Equal(t, protocol.Syncing, state.Status)
+
+	rule.Reset()
+
+	assert.Equal(t, protocol.Unavailable, rule.probeStatus)
+	assert.Equal(t, int64(0), rule.headLag)
+}
+
+func TestAvailabilityRuleResetForgetsASyncingVerdict(t *testing.T) {
+	rule := newAvailabilityRule(protocol.Available, 6)
+	rule.probeVerdict(testUpstreamState(), &protocol.StatusUpstreamStateEvent{Status: protocol.Syncing})
+	require.Equal(t, needs(), rule.conditions())
+
+	rule.Reset()
+
+	assert.Equal(t, syncedCondition, rule.conditions())
+}

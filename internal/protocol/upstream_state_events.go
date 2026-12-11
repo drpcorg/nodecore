@@ -60,6 +60,9 @@ type BanMethodUpstreamStateEvent struct {
 
 type UnbanMethodUpstreamStateEvent struct {
 	Method string
+	// Generation tells which ban this unban belongs to: it lifts only a ban of the same
+	// generation. Whoever arms the unban sets it.
+	Generation uint64
 }
 
 // UnsupportedMethodsUpstreamStateEvent replaces the upstream's detected-unsupported set

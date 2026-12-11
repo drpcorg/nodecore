@@ -3,6 +3,7 @@ package labels
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/drpcorg/nodecore/pkg/utils"
@@ -13,6 +14,9 @@ import (
 type LabelsProcessor interface {
 	utils.Lifecycle
 	Subscribe(name string) *utils.Subscription[lo.Tuple2[string, string]]
+	// DetectOnce runs every detector once and returns the labels they found. It starts
+	// nothing and publishes nothing.
+	DetectOnce(ctx context.Context) []lo.Tuple2[string, string]
 }
 
 type GenericLabelsProcessor struct {
@@ -61,6 +65,48 @@ func (b *GenericLabelsProcessor) Running() bool {
 
 func (b *GenericLabelsProcessor) Subscribe(name string) *utils.Subscription[lo.Tuple2[string, string]] {
 	return b.subManager.Subscribe(name)
+}
+
+// DetectOnce runs the detectors concurrently and waits for all of them. What a detector
+// answers when its probe fails is the detector's own business: most answer nothing, some
+// answer the label their failure maps to. A cancelled context gives no labels at all, since
+// such a detector would otherwise report the cancellation as a label.
+func (b *GenericLabelsProcessor) DetectOnce(ctx context.Context) []lo.Tuple2[string, string] {
+	var (
+		detections sync.WaitGroup
+		mu         sync.Mutex
+		detected   []lo.Tuple2[string, string]
+	)
+	for _, detector := range b.labelsDetectors {
+		detections.Go(func() {
+			found := detector.DetectLabels(ctx)
+
+			mu.Lock()
+			defer mu.Unlock()
+			for key, value := range found {
+				if key == "" || value == "" {
+					continue
+				}
+				detected = append(detected, lo.T2(key, value))
+			}
+		})
+	}
+	detections.Wait()
+
+	if ctx.Err() != nil {
+		return nil
+	}
+	return detected
+}
+
+// Reset tells the detectors that remember something about the node to forget it. The
+// processor itself keeps nothing between runs.
+func (b *GenericLabelsProcessor) Reset() {
+	for _, detector := range b.labelsDetectors {
+		if resetter, ok := detector.(utils.Resetter); ok {
+			resetter.Reset()
+		}
+	}
 }
 
 func NewGenericLabelsProcessor(
@@ -119,3 +165,4 @@ func detectLabelsAndSend(ctx context.Context, detector LabelsDetector, labelsCha
 }
 
 var _ LabelsProcessor = (*GenericLabelsProcessor)(nil)
+var _ utils.Resetter = (*GenericLabelsProcessor)(nil)

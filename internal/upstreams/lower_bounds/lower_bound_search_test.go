@@ -289,3 +289,53 @@ func TestLowerBoundSearchStopsRetryingOnContextCancellation(t *testing.T) {
 	assert.LessOrEqual(t, attempts.Load(), int64(2))
 	assert.Less(t, time.Since(start), time.Second)
 }
+
+// A bound only moves up while the calculator remembers it. A node that comes back with older
+// data is found only after the calculator has forgotten.
+func TestLowerBoundSearchCalculatorResetForgetsTheCachedBound(t *testing.T) {
+	calculator := plainCalculator()
+	earliest := int64(5)
+	probe := func(_ context.Context, height int64) (bool, error) { return height >= earliest, nil }
+	fetchLatest := func(context.Context) (int64, error) { return 8, nil }
+
+	first, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), first[0].Bound)
+
+	earliest = 2
+	remembered, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	require.NoError(t, err)
+	require.Equal(t, int64(5), remembered[0].Bound, "the cached bound is the left edge of the search")
+
+	calculator.Reset()
+
+	forgotten, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), forgotten[0].Bound)
+}
+
+// A search that is cancelled half-way sees every later probe fail and ends on the last
+// block it confirmed, which is too high. That is not a verdict and must not become the left
+// edge of the next search.
+func TestLowerBoundSearchCancelledSearchIsNotRemembered(t *testing.T) {
+	calculator := plainCalculator()
+	fetchLatest := func(context.Context) (int64, error) { return 100, nil }
+	ctx, cancel := context.WithCancel(context.Background())
+
+	probes := 0
+	result, err := calculator.DetectLowerBound(ctx, fetchLatest, func(_ context.Context, height int64) (bool, error) {
+		probes++
+		if probes == 2 {
+			cancel() // the run is stopped after block 50 was confirmed
+		}
+		return height >= 2, nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, result)
+
+	found, err := calculator.DetectLowerBound(context.Background(), fetchLatest, func(_ context.Context, height int64) (bool, error) {
+		return height >= 2, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), found[0].Bound)
+}

@@ -153,15 +153,23 @@ func (b *GenericHealthEventProcessor) Validate(ctx context.Context) protocol.Ava
 	return b.validator.Validate(ctx)
 }
 
-func (b *GenericHealthEventProcessor) validateHealth(ctx context.Context) {
+// CheckOnce validates once and returns the verdict as a status event, or nothing when the
+// context was cancelled: a cancelled probe reads as Unavailable, which is not a verdict
+// about the node.
+func (b *GenericHealthEventProcessor) CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
 	availabilityStatus := b.Validate(ctx)
 	if ctx.Err() != nil {
-		// a cancelled probe reads as Unavailable, which is not a verdict about the node
-		return
+		return nil
 	}
 	log.Debug().Msgf("availability status of upstream '%s' - %s", b.upstreamId, availabilityStatus)
 
-	b.emitter(&protocol.StatusUpstreamStateEvent{Status: availabilityStatus})
+	return []protocol.AbstractUpstreamStateEvent{&protocol.StatusUpstreamStateEvent{Status: availabilityStatus}}
+}
+
+func (b *GenericHealthEventProcessor) validateHealth(ctx context.Context) {
+	for _, event := range b.CheckOnce(ctx) {
+		b.emitter(event)
+	}
 }
 
 func NewGenericHealthEventProcessor(
@@ -183,4 +191,5 @@ func NewGenericHealthEventProcessor(
 }
 
 var _ HealthEventProcessor = (*GenericHealthEventProcessor)(nil)
+var _ AdmissionCheck = (*GenericHealthEventProcessor)(nil)
 var _ SettingsEventProcessor = (*GenericSettingsEventProcessor)(nil)

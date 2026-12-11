@@ -14,6 +14,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -63,6 +64,12 @@ func (a *AlgorandLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]pr
 	return []protocol.LowerBoundData{
 		protocol.NewLowerBoundDataNow(bound, protocol.StateBound),
 	}, nil
+}
+
+// Reset forgets the last found bound, so the next detection searches from the first round
+// and not from where the previous one ended.
+func (a *AlgorandLowerBoundDetector) Reset() {
+	a.lastBound.Store(0)
 }
 
 func (a *AlgorandLowerBoundDetector) SupportedTypes() []protocol.LowerBoundType {
@@ -231,3 +238,4 @@ type algorandStatusEnvelope struct {
 }
 
 var _ lower_bounds.LowerBoundDetector = (*AlgorandLowerBoundDetector)(nil)
+var _ utils.Resetter = (*AlgorandLowerBoundDetector)(nil)
