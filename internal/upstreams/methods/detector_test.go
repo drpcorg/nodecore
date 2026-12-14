@@ -16,9 +16,11 @@ func TestDetectableMethodsExcludesLocalMethods(t *testing.T) {
 
 	detectable := methods.DetectableMethods("detectable", []specs.ApiConnectorType{specs.JsonRpcConnector})
 
-	expected := mapset.NewThreadUnsafeSet[string]("chain_getBalance", "trace_block")
+	// chain_modules is local but its handler is not nodecore's, so the node answers it
+	expected := mapset.NewThreadUnsafeSet[string]("chain_getBalance", "trace_block", "chain_modules")
 	assert.True(t, expected.Equal(detectable), "expected %v, got %v", expected.ToSlice(), detectable.ToSlice())
 	assert.False(t, detectable.ContainsOne("chain_chainId"), "a locally-served method must never be detectable")
+	assert.False(t, detectable.ContainsOne("chain_peerCount"), "a static local result must never be detectable")
 }
 
 func TestDetectableMethodsWithoutConnectorsIsEmpty(t *testing.T) {

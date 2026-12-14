@@ -24,6 +24,22 @@
         "local": true
       },
       "params": []
+    },
+    {
+      "name": "chain_peerCount",
+      "settings": {
+        "local": true,
+        "local-result": "0x2a"
+      },
+      "params": []
+    },
+    {
+      "name": "chain_modules",
+      "settings": {
+        "local": true,
+        "local-handler": "rpc-modules"
+      },
+      "params": []
     }
   ]
 }

@@ -50,7 +50,7 @@ func DetectableMethods(specName string, connectorTypes []specs.ApiConnectorType)
 	}
 
 	for name, method := range specMethods[specs.DefaultMethodGroup] {
-		if method.IsLocal() {
+		if ServedLocally(method) {
 			continue
 		}
 		detectable.Add(name)

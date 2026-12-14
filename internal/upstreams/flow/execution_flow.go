@@ -14,6 +14,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams"
 	"github.com/drpcorg/nodecore/internal/upstreams/flow/subengine"
+	"github.com/drpcorg/nodecore/internal/upstreams/methods"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -350,7 +351,7 @@ func (e *GenericExecutionFlow) createRequestProcessor(request protocol.RequestHo
 			e.registry,
 			e.appConfig.UpstreamConfig.LocalSubSettings(e.chain.String()),
 		)
-	} else if request.SpecMethod().IsLocal() {
+	} else if methods.ServedLocally(request.SpecMethod()) {
 		requestProcessor = NewLocalRequestProcessor(e.chain, e.subCtx)
 		reqObserver.WithRequestKind(protocol.Local)
 	} else if isStickyRequest(request.SpecMethod()) {
