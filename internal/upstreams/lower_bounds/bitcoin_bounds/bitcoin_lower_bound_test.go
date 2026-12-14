@@ -143,3 +143,25 @@ func TestBitcoinLowerBoundDetector_PrunedWithoutPruneHeightFallsBack(t *testing.
 	assert.Equal(t, protocol.UnknownBound, result[0].Type)
 	assert.Equal(t, int64(0), result[0].Bound)
 }
+
+func TestBitcoinLowerBoundDetector_ResetForgetsTheCachedBound(t *testing.T) {
+	connector := mocks.NewConnectorMock()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchBitcoinInfoRequest())).
+		Return(bitcoinInfoResponse(true, 812345)).
+		Once()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchBitcoinInfoRequest())).
+		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ServerError()))
+
+	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
+	_, err := detector.DetectLowerBound(context.Background())
+	require.NoError(t, err)
+
+	detector.Reset()
+
+	result, err := detector.DetectLowerBound(context.Background())
+	require.NoError(t, err)
+	require.Len(t, result, 1)
+	assert.Equal(t, protocol.UnknownBound, result[0].Type, "nothing is left to fall back to")
+}

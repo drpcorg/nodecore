@@ -17,7 +17,7 @@ type ObserverConnector struct {
 	chain                 chains.Chain
 	upstreamId            string
 	responseReceivedHooks []protocol.ResponseReceivedHook
-	executor              failsafe.Executor[protocol.ResponseHolder]
+	executor              *resilience.PolicyExecutor[protocol.ResponseHolder]
 }
 
 func (o *ObserverConnector) GetUrl() string {
@@ -33,7 +33,7 @@ func NewObserverConnector(
 	upstreamId string,
 	delegate ApiConnector,
 	responseReceivedHooks []protocol.ResponseReceivedHook,
-	executor failsafe.Executor[protocol.ResponseHolder],
+	executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 ) *ObserverConnector {
 	return &ObserverConnector{
 		chain:                 chain,
@@ -61,6 +61,7 @@ func (o *ObserverConnector) SendRequest(ctx context.Context, request protocol.Re
 	}
 
 	response, _ := o.executor.
+		Without(resilience.SkippedUpstreamPolicies(request.RequestOptions().ConfigOverrides())...).
 		WithContext(executorCtx).
 		GetWithExecution(func(exec failsafe.Execution[protocol.ResponseHolder]) (protocol.ResponseHolder, error) {
 			return o.sendRequest(ctx, exec, request)

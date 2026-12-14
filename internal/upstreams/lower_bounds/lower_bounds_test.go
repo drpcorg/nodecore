@@ -361,3 +361,27 @@ func TestUpdateDifferentBounds(t *testing.T) {
 	assertLastBound(t, lb, protocol.BlockBound, block3)
 	assert.Equal(t, []protocol.LowerBoundData{block1, block2, block3}, lb.GetAllBounds(protocol.BlockBound))
 }
+
+func TestFixedBoundIsFlatWhateverTheSpeed(t *testing.T) {
+	lb := lower_bounds.NewLowerBounds(chains.GetChain("bsc").AverageRemoveSpeed())
+	now := time.Now().Unix()
+
+	for i, age := range []int64{180, 120, 60} {
+		bound := protocol.NewLowerBoundData(5_000, now-age, protocol.StateBound)
+		bound.Kind = protocol.LowerBoundFixed
+		lb.UpdateBound(bound)
+		assert.Equal(t, int64(5_000), lb.PredictNextBound(protocol.StateBound, 3600), "after %d points", i+1)
+	}
+}
+
+func TestLowerBoundsResetForgetsEveryType(t *testing.T) {
+	bounds := lower_bounds.NewLowerBounds(1)
+	bounds.UpdateBound(protocol.NewLowerBoundDataNow(100, protocol.StateBound))
+	bounds.UpdateBound(protocol.NewLowerBoundDataNow(200, protocol.BlockBound))
+
+	bounds.Reset()
+
+	assertNoLastBound(t, bounds, protocol.StateBound)
+	assertNoLastBound(t, bounds, protocol.BlockBound)
+	assert.Equal(t, int64(0), bounds.PredictNextBound(protocol.StateBound, 0))
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const tronLowerBoundPeriod = 3 * time.Minute
@@ -122,6 +123,7 @@ func parseTronBlockNumber(raw []byte) (int64, error) {
 }
 
 var _ lower_bounds.LowerBoundDetector = (*TronLowerBoundDetector)(nil)
+var _ utils.Resetter = (*TronLowerBoundDetector)(nil)
 
 // expandTronBounds copies the single block bound the search found onto every
 // bound type a tron node keeps together: blocks, state, transactions and

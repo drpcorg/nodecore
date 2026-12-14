@@ -83,6 +83,50 @@ func TestConnectorSettingsValidate(t *testing.T) {
 			settings:      &ConnectorSettings{Http: &HttpConnectorSettings{ResponseTimeout: &finite}},
 			wantErr:       "http settings are not applicable to the 'websocket' connector",
 		},
+		{
+			name:          "grpc settings on a grpc connector",
+			connectorName: "grpc",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "64MB"}},
+		},
+		{
+			name:          "grpc settings on a grpc-additional connector",
+			connectorName: "grpc-additional",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "64MB"}},
+		},
+		{
+			name:          "unset max response size is allowed",
+			connectorName: "grpc",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{}},
+		},
+		{
+			name:          "the largest max response size grpc-go takes",
+			connectorName: "grpc",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "2047MB"}},
+		},
+		{
+			name:          "a max response size grpc-go can't take is rejected",
+			connectorName: "grpc",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "2048MB"}},
+			wantErr:       "grpc max-response-size can't exceed 2047MB",
+		},
+		{
+			name:          "malformed max response size is rejected",
+			connectorName: "grpc",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "512"}},
+			wantErr:       "grpc max-response-size: size must be in KB or MB",
+		},
+		{
+			name:          "grpc settings on rest are rejected",
+			connectorName: "rest",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "64MB"}},
+			wantErr:       "grpc settings are not applicable to the 'rest' connector",
+		},
+		{
+			name:          "grpc settings on websocket are rejected",
+			connectorName: "websocket",
+			settings:      &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "64MB"}},
+			wantErr:       "grpc settings are not applicable to the 'websocket' connector",
+		},
 	}
 
 	for _, test := range tests {
@@ -117,4 +161,23 @@ func TestApiConnectorConfigHttpResponseTimeout(t *testing.T) {
 	disabled := &ApiConnectorConfig{Settings: &ConnectorSettings{Http: &HttpConnectorSettings{ResponseTimeout: &zero}}}
 	assert.Equal(t, time.Duration(0), disabled.HttpResponseTimeout())
 	assert.Equal(t, 60*time.Second, DefaultHttpResponseTimeout)
+}
+
+// The accessor is what the grpc connector actually reads, so it must yield the default for
+// every shape of missing settings rather than panicking on a nil hop.
+func TestApiConnectorConfigGrpcMaxResponseBytes(t *testing.T) {
+	var nilConfig *ApiConnectorConfig
+	assert.Equal(t, DefaultGrpcMaxResponseBytes, nilConfig.GrpcMaxResponseBytes())
+	assert.Equal(t, DefaultGrpcMaxResponseBytes, (&ApiConnectorConfig{}).GrpcMaxResponseBytes())
+	assert.Equal(t, DefaultGrpcMaxResponseBytes,
+		(&ApiConnectorConfig{Settings: &ConnectorSettings{}}).GrpcMaxResponseBytes())
+	assert.Equal(t, DefaultGrpcMaxResponseBytes,
+		(&ApiConnectorConfig{Settings: &ConnectorSettings{Grpc: &GrpcConnectorSettings{}}}).GrpcMaxResponseBytes())
+
+	configured := &ApiConnectorConfig{Settings: &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "64MB"}}}
+	assert.Equal(t, 64<<20, configured.GrpcMaxResponseBytes())
+
+	kilobytes := &ApiConnectorConfig{Settings: &ConnectorSettings{Grpc: &GrpcConnectorSettings{MaxResponseSize: "512KB"}}}
+	assert.Equal(t, 512<<10, kilobytes.GrpcMaxResponseBytes())
+	assert.Equal(t, 512<<20, DefaultGrpcMaxResponseBytes)
 }

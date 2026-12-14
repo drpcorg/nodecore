@@ -14,10 +14,6 @@ type ctxKey string
 
 const RequestKey ctxKey = "request"
 
-func CreateFlowExecutor(policies ...failsafe.Policy[*protocol.ResponseHolderWrapper]) failsafe.Executor[*protocol.ResponseHolderWrapper] {
-	return failsafe.With[*protocol.ResponseHolderWrapper](policies...)
-}
-
 func CreateFlowRetryPolicy(retryConfig *config.RetryConfig) failsafe.Policy[*protocol.ResponseHolderWrapper] {
 	retry := Builder[*protocol.ResponseHolderWrapper]()
 
@@ -76,10 +72,6 @@ func CreateFlowParallelHedgePolicy(hedgeConfig *config.HedgeConfig) failsafe.Pol
 		})
 
 	return hedge.Build()
-}
-
-func CreateUpstreamExecutor(policies ...failsafe.Policy[protocol.ResponseHolder]) failsafe.Executor[protocol.ResponseHolder] {
-	return failsafe.With[protocol.ResponseHolder](policies...)
 }
 
 func CreateUpstreamRetryPolicy(retryConfig *config.RetryConfig) failsafe.Policy[protocol.ResponseHolder] {

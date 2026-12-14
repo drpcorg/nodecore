@@ -16,18 +16,18 @@ import (
 func TestEvmManualBoundsForAllTypesSendNoRequests(t *testing.T) {
 	ctx := context.Background()
 	connector := mocks.NewConnectorMock()
-	manual := map[protocol.LowerBoundType]int64{
-		protocol.StateBound:    1,
-		protocol.TraceBound:    1,
-		protocol.BlockBound:    1,
-		protocol.LogsBound:     1,
-		protocol.TxBound:       1,
-		protocol.ReceiptsBound: 1,
-		protocol.ProofBound:    1,
+	manual := map[protocol.LowerBoundType]lower_bounds.ManualBound{
+		protocol.StateBound:    {Value: 1},
+		protocol.TraceBound:    {Value: 1},
+		protocol.BlockBound:    {Value: 1},
+		protocol.LogsBound:     {Value: 1},
+		protocol.TxBound:       {Value: 1},
+		protocol.ReceiptsBound: {Value: 1},
+		protocol.ProofBound:    {Value: 1},
 	}
 
 	detected := lower_bounds.NewGenericLowerBoundProcessorWithDelay(ctx, "id", 0, time.Millisecond, evmCapabilitiesDetectors(connector))
-	processor := lower_bounds.WithManualBounds(ctx, "id", manual, detected)
+	processor := lower_bounds.WithManualBounds(ctx, "id", manual, detected, nil)
 	sub := processor.Subscribe("test")
 	defer sub.Unsubscribe()
 	processor.Start()
@@ -42,7 +42,10 @@ func TestEvmManualBoundsForAllTypesSendNoRequests(t *testing.T) {
 			require.FailNow(t, "timed out waiting for a configured bound")
 		}
 	}
-	assert.Equal(t, manual, published)
+	for boundType, bound := range manual {
+		assert.Equal(t, bound.Value, published[boundType])
+	}
+	assert.Len(t, published, len(manual))
 	for boundType := range manual {
 		assert.Equal(t, int64(1), processor.PredictLowerBound(boundType, 0))
 	}

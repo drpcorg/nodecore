@@ -33,11 +33,7 @@ type EthLogIndexValidator struct {
 }
 
 type logIndexBlock struct {
-	Transactions []logIndexTx `json:"transactions"`
-}
-
-type logIndexTx struct {
-	Hash string `json:"hash"`
+	Transactions []string `json:"transactions"`
 }
 
 type logIndexReceipt struct {
@@ -107,14 +103,18 @@ func (v *EthLogIndexValidator) validateNow(ctx context.Context) validations.Vali
 
 func (v *EthLogIndexValidator) validateBlock(ctx context.Context, blockHex string) (validations.ValidationSettingResult, bool) {
 	block, err := v.getBlock(ctx, blockHex)
-	if err != nil || len(block.Transactions) < 2 {
+	if err != nil {
+		log.Warn().Err(err).Msgf("failed to read block %s during logIndex validation of upstream '%s'", blockHex, v.upstreamId)
+		return validations.Valid, false
+	}
+	if len(block.Transactions) < 2 {
 		return validations.Valid, false
 	}
 
 	found := make([]logIndexTxData, 0, 2)
 	maxSearchCount := min(logIndexCheckTxCount, len(block.Transactions))
 	for i := 0; i < maxSearchCount && len(found) < 2; i++ {
-		txHash := block.Transactions[i].Hash
+		txHash := block.Transactions[i]
 		if txHash == "" {
 			log.Warn().Msgf("transaction at index %d has no hash during logIndex validation of upstream '%s'", i, v.upstreamId)
 			return validations.ValidationSettingResult(v.lastResult.Load()), true
@@ -176,8 +176,11 @@ func (v *EthLogIndexValidator) getLatestBlockNumber(ctx context.Context) (uint64
 	return protocol.ParseHexUint64(strings.TrimSpace(raw))
 }
 
+// getBlock reads the block's transaction hashes, not full transactions: the hash list keeps
+// the block order, while a full block may list its transactions out of order (Etherlink
+// returns them reversed since kernel 6.0).
 func (v *EthLogIndexValidator) getBlock(ctx context.Context, blockHex string) (logIndexBlock, error) {
-	response, err := v.sendJsonRpc(ctx, "eth_getBlockByNumber", []any{blockHex, true})
+	response, err := v.sendJsonRpc(ctx, "eth_getBlockByNumber", []any{blockHex, false})
 	if err != nil || response.HasError() {
 		if err != nil {
 			return logIndexBlock{}, err

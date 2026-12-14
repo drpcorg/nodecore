@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"slices"
@@ -22,15 +23,15 @@ import (
 )
 
 type UpstreamConfig struct {
-	Upstreams         []*Upstream               `yaml:"upstreams"`
-	ChainDefaults     map[string]*ChainDefaults `yaml:"chain-defaults"`
-	FailsafeConfig    *FailsafeConfig           `yaml:"failsafe-config"`
-	ScorePolicyConfig *ScorePolicyConfig        `yaml:"score-policy-config"`
-	IntegrityConfig   *IntegrityConfig          `yaml:"integrity"`
-	LabelBalancing    *LabelBalancingConfig     `yaml:"label-balancing"`
-	BalancingStrategy BalancingStrategy         `yaml:"balancing-strategy"`
-	Mode              UpstreamMode              `yaml:"mode"`
-	CompatibleClients *CompatibleClientsConfig  `yaml:"compatible-clients"`
+	Upstreams         []*Upstream               `yaml:"upstreams,omitempty"`
+	ChainDefaults     map[string]*ChainDefaults `yaml:"chain-defaults,omitempty"`
+	FailsafeConfig    *FailsafeConfig           `yaml:"failsafe-config,omitempty"`
+	ScorePolicyConfig *ScorePolicyConfig        `yaml:"score-policy-config,omitempty"`
+	IntegrityConfig   *IntegrityConfig          `yaml:"integrity,omitempty"`
+	LabelBalancing    *LabelBalancingConfig     `yaml:"label-balancing,omitempty"`
+	BalancingStrategy BalancingStrategy         `yaml:"balancing-strategy,omitempty"`
+	Mode              UpstreamMode              `yaml:"mode,omitempty"`
+	CompatibleClients *CompatibleClientsConfig  `yaml:"compatible-clients,omitempty"`
 }
 
 // BalancingStrategy selects how the generic (non-special-cased) request is
@@ -135,21 +136,24 @@ const (
 )
 
 type Upstream struct {
-	Id                string                   `yaml:"id"`
-	ChainName         string                   `yaml:"chain"`
-	Connectors        []*ApiConnectorConfig    `yaml:"connectors"`
-	HeadConnector     string                   `yaml:"head-connector"`
-	HeadMode          HeadMode                 `yaml:"head-mode"`
-	PollInterval      time.Duration            `yaml:"poll-interval"`
-	Methods           *MethodsConfig           `yaml:"methods"`
-	FailsafeConfig    *FailsafeConfig          `yaml:"failsafe-config"`
-	Options           *chains.Options          `yaml:"options"`
-	RateLimitBudget   string                   `yaml:"rate-limit-budget"`
-	RateLimit         *RateLimiterConfig       `yaml:"rate-limit"`
-	RateLimitAutoTune *RateLimitAutoTuneConfig `yaml:"rate-limit-auto-tune"`
-	GroupLabels       []string                 `yaml:"group-labels"`
-	Labels            UpstreamLabels           `yaml:"labels"`
-	LowerBounds       UpstreamLowerBounds      `yaml:"lower-bounds"`
+	Id                string                   `yaml:"id,omitempty"`
+	ChainName         string                   `yaml:"chain,omitempty"`
+	Connectors        []*ApiConnectorConfig    `yaml:"connectors,omitempty"`
+	HeadConnector     string                   `yaml:"head-connector,omitempty"`
+	HeadMode          HeadMode                 `yaml:"head-mode,omitempty"`
+	PollInterval      time.Duration            `yaml:"poll-interval,omitempty"`
+	Methods           *MethodsConfig           `yaml:"methods,omitempty"`
+	FailsafeConfig    *FailsafeConfig          `yaml:"failsafe-config,omitempty"`
+	Options           *chains.Options          `yaml:"options,omitempty"`
+	RateLimitBudget   string                   `yaml:"rate-limit-budget,omitempty"`
+	RateLimit         *RateLimiterConfig       `yaml:"rate-limit,omitempty"`
+	RateLimitAutoTune *RateLimitAutoTuneConfig `yaml:"rate-limit-auto-tune,omitempty"`
+	GroupLabels       []string                 `yaml:"group-labels,omitempty"`
+	Labels            UpstreamLabels           `yaml:"labels,omitempty"`
+	LowerBounds       UpstreamLowerBounds      `yaml:"lower-bounds,omitempty"`
+	// HeadThrottle is resolved from the chain's defaults and the upstream mode in setDefaults;
+	// it is never read from the upstream's own YAML.
+	HeadThrottle *HeadThrottleConfig `yaml:"-"`
 }
 
 // hasGrpcLabel is published on every upstream configured with a gRPC-family connector
@@ -162,8 +166,63 @@ const hasGrpcLabel = "has_grpc"
 var LowerBoundTypeNames = []string{"slot", "state", "receipts", "tx", "block", "logs", "trace", "proof", "epoch", "blob"}
 
 // UpstreamLowerBounds maps a bound type name to a manually configured lower bound.
-// A configured type is published as is and never detected.
-type UpstreamLowerBounds map[string]int64
+// A configured type is never detected.
+type UpstreamLowerBounds map[string]LowerBoundSetting
+
+// LowerBoundKind is how a configured bound is computed.
+type LowerBoundKind string
+
+const (
+	// FixedLowerBound is a block number, published once.
+	FixedLowerBound LowerBoundKind = "fixed"
+	// HeadLowerBound is head + value (value < 0), republished as the head moves.
+	HeadLowerBound LowerBoundKind = "head"
+)
+
+// LowerBoundSetting is one configured bound. A plain integer is a fixed bound;
+// a mapping takes dshackle's form, {type: fixed|head, value: N}.
+type LowerBoundSetting struct {
+	Type  LowerBoundKind `yaml:"type"`
+	Value int64          `yaml:"value"`
+}
+
+// FixedBound and HeadBound build settings of each kind.
+func FixedBound(value int64) LowerBoundSetting {
+	return LowerBoundSetting{Type: FixedLowerBound, Value: value}
+}
+
+func HeadBound(value int64) LowerBoundSetting {
+	return LowerBoundSetting{Type: HeadLowerBound, Value: value}
+}
+
+func (s *LowerBoundSetting) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		var value int64
+		if err := node.Decode(&value); err != nil {
+			return err
+		}
+		*s = FixedBound(value)
+		return nil
+	}
+	type plain LowerBoundSetting
+	var decoded plain
+	if err := node.Decode(&decoded); err != nil {
+		return err
+	}
+	// dshackle configs spell the kind in either case (FIXED, head)
+	decoded.Type = LowerBoundKind(strings.ToLower(string(decoded.Type)))
+	*s = LowerBoundSetting(decoded)
+	return nil
+}
+
+// MarshalYAML writes a fixed bound as a plain integer, the form older nodecores read.
+func (s LowerBoundSetting) MarshalYAML() (any, error) {
+	if s.Type == FixedLowerBound {
+		return s.Value, nil
+	}
+	type plain LowerBoundSetting
+	return plain(s), nil
+}
 
 // UpstreamLabels is a manual upstream label map. Label values are strings, but any
 // YAML scalar is accepted and stored as its literal text, so `archive: false` and
@@ -233,13 +292,14 @@ func (u *Upstream) GetBestConnector(upstreamMode UpstreamMode) specs.ApiConnecto
 }
 
 type ChainDefaults struct {
-	PollInterval       time.Duration             `yaml:"poll-interval"`
-	Options            *chains.Options           `yaml:"options"`
-	LabelBalancing     *LabelBalancingConfig     `yaml:"label-balancing"`
-	Dispatch           *DispatchOptions          `yaml:"dispatch"`
-	LocalSubscriptions *LocalSubscriptionsConfig `yaml:"local-subscriptions"`
-	ValidateLag        *bool                     `yaml:"validate-lag"`
-	BalancingStrategy  BalancingStrategy         `yaml:"balancing-strategy"`
+	PollInterval       time.Duration             `yaml:"poll-interval,omitempty"`
+	Options            *chains.Options           `yaml:"options,omitempty"`
+	LabelBalancing     *LabelBalancingConfig     `yaml:"label-balancing,omitempty"`
+	Dispatch           *DispatchOptions          `yaml:"dispatch,omitempty"`
+	LocalSubscriptions *LocalSubscriptionsConfig `yaml:"local-subscriptions,omitempty"`
+	ValidateLag        *bool                     `yaml:"validate-lag,omitempty"`
+	BalancingStrategy  BalancingStrategy         `yaml:"balancing-strategy,omitempty"`
+	HeadThrottle       *HeadThrottleConfig       `yaml:"head-throttle,omitempty"`
 }
 
 // ValidateLagFor resolves whether the chain supervisor should derive upstream
@@ -361,10 +421,10 @@ type IntegrityConfig struct {
 }
 
 type ApiConnectorConfig struct {
-	Type    string            `yaml:"type"`
-	Url     string            `yaml:"url"`
+	Type    string            `yaml:"type,omitempty"`
+	Url     string            `yaml:"url,omitempty"`
 	Headers map[string]string `yaml:"headers,omitempty"`
-	Ca      string            `yaml:"ca"`
+	Ca      string            `yaml:"ca,omitempty"`
 	// ResponseHeaderDeny lists upstream response-header names that must
 	// NOT be forwarded to the client, in addition to the connector's
 	// hard-coded defaults (hop-by-hop per RFC 7230 plus Set-Cookie /
@@ -382,9 +442,27 @@ const DefaultHttpResponseTimeout = 60 * time.Second
 // set - validate rejects the others rather than ignoring them silently.
 type ConnectorSettings struct {
 	Http *HttpConnectorSettings `yaml:"http,omitempty"`
+	Grpc *GrpcConnectorSettings `yaml:"grpc,omitempty"`
 }
 type HttpConnectorSettings struct {
 	ResponseTimeout *time.Duration `yaml:"response-timeout"`
+}
+
+// DefaultGrpcMaxResponseBytes lifts grpc-go's 4MB default receive cap: a proxy must not
+// impose a lower response-size ceiling than its clients accept. Sui end-of-epoch
+// checkpoints are well above 4MB, and Sui's own client accepts up to 512MB.
+const DefaultGrpcMaxResponseBytes = 512 << 20
+
+// maxGrpcMaxResponseBytes keeps the cap within what nodecore can pass on: its own gRPC
+// servers (the dshackle NativeCall server and the chain ingress) keep grpc-go's default
+// send cap of math.MaxInt32, so a larger message would be received only to fail on the
+// way out.
+const maxGrpcMaxResponseBytes = math.MaxInt32
+
+type GrpcConnectorSettings struct {
+	// MaxResponseSize caps one response message the connector receives - a unary reply
+	// or one frame of a server stream. A size string such as "64MB" or "512KB".
+	MaxResponseSize string `yaml:"max-response-size,omitempty"`
 }
 
 var httpConnectorTypes = []specs.ApiConnectorType{
@@ -404,6 +482,21 @@ func (a *ApiConnectorConfig) HttpResponseTimeout() time.Duration {
 	}
 	return *a.Settings.Http.ResponseTimeout
 }
+
+// GrpcMaxResponseBytes is the grpc connector's receive cap in bytes.
+func (a *ApiConnectorConfig) GrpcMaxResponseBytes() int {
+	if a == nil || a.Settings == nil || a.Settings.Grpc == nil || a.Settings.Grpc.MaxResponseSize == "" {
+		return DefaultGrpcMaxResponseBytes
+	}
+	// the string is checked by validate at config load; a hand-built config with a
+	// malformed size keeps the default rather than failing every call
+	size, err := parseSize(a.Settings.Grpc.MaxResponseSize)
+	if err != nil || size > maxGrpcMaxResponseBytes {
+		return DefaultGrpcMaxResponseBytes
+	}
+	return int(size)
+}
+
 func (s *ConnectorSettings) validate(connectorName string, connectorType specs.ApiConnectorType) error {
 	if s == nil {
 		return nil
@@ -415,6 +508,28 @@ func (s *ConnectorSettings) validate(connectorName string, connectorType specs.A
 		if err := s.Http.validate(); err != nil {
 			return err
 		}
+	}
+	if s.Grpc != nil {
+		if !specs.IsGrpcApiConnectorType(connectorType) {
+			return fmt.Errorf("grpc settings are not applicable to the '%s' connector", connectorName)
+		}
+		if err := s.Grpc.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *GrpcConnectorSettings) validate() error {
+	if g.MaxResponseSize == "" {
+		return nil
+	}
+	size, err := parseSize(g.MaxResponseSize)
+	if err != nil {
+		return fmt.Errorf("grpc max-response-size: %s", err.Error())
+	}
+	if size > maxGrpcMaxResponseBytes {
+		return fmt.Errorf("grpc max-response-size can't exceed %dMB", maxGrpcMaxResponseBytes>>20)
 	}
 	return nil
 }
@@ -509,9 +624,9 @@ type TimeoutConfig struct {
 }
 
 type MethodsConfig struct {
-	BanDuration    time.Duration `yaml:"ban-duration"`
-	EnableMethods  []string      `yaml:"enable"`
-	DisableMethods []string      `yaml:"disable"`
+	BanDuration    time.Duration `yaml:"ban-duration,omitempty"`
+	EnableMethods  []string      `yaml:"enable,omitempty"`
+	DisableMethods []string      `yaml:"disable,omitempty"`
 }
 
 func (u *UpstreamConfig) validate(rateLimitBudgetNames mapset.Set[string], torProxyUrl string) error {
@@ -744,8 +859,18 @@ func (u *Upstream) validateLowerBounds() error {
 		if !slices.Contains(LowerBoundTypeNames, key) {
 			return fmt.Errorf("lower-bounds: unknown bound type '%s', allowed: %s", key, strings.Join(LowerBoundTypeNames, ", "))
 		}
-		if value := u.LowerBounds[key]; value < 1 {
-			return fmt.Errorf("lower-bounds: bound '%s' must be >= 1, got %d", key, value)
+		setting := u.LowerBounds[key]
+		switch setting.Type {
+		case FixedLowerBound:
+			if setting.Value < 1 {
+				return fmt.Errorf("lower-bounds: bound '%s' must be >= 1, got %d", key, setting.Value)
+			}
+		case HeadLowerBound:
+			if setting.Value >= 0 {
+				return fmt.Errorf("lower-bounds: head bound '%s' must be negative, got %d", key, setting.Value)
+			}
+		default:
+			return fmt.Errorf("lower-bounds: bound '%s' has unknown type '%s', allowed: fixed, head", key, setting.Type)
 		}
 	}
 	return nil
@@ -803,6 +928,11 @@ func (c *ChainDefaults) validate() error {
 	}
 	if err := c.BalancingStrategy.validate(); err != nil {
 		return err
+	}
+	if c.HeadThrottle != nil {
+		if err := c.HeadThrottle.validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -347,23 +347,31 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 
 	ctx := context.Background()
 	detected := lower_bounds.NewGenericLowerBoundProcessorWithDelay(ctx, "up-1", 1, time.Millisecond, []lower_bounds.LowerBoundDetector{stateDetector, blockDetector})
-	manual := map[protocol.LowerBoundType]int64{protocol.StateBound: 1, protocol.TraceBound: 1, protocol.BlockBound: 10}
-	processor := lower_bounds.WithManualBounds(ctx, "up-1", manual, detected)
+	manual := map[protocol.LowerBoundType]lower_bounds.ManualBound{
+		protocol.StateBound: {Value: 1}, protocol.TraceBound: {Value: 1}, protocol.BlockBound: {Value: 10},
+	}
+	processor := lower_bounds.WithManualBounds(ctx, "up-1", manual, detected, nil)
 	sub := processor.Subscribe("sub-1")
 	defer sub.Unsubscribe()
 	processor.Start()
 	defer processor.Stop()
 
-	published := make(map[protocol.LowerBoundType]int64)
-	for range manual {
-		event := waitForLowerBound(t, sub.Events, time.Second)
-		published[event.Type] = event.Bound
+	type published struct {
+		bound int64
+		kind  protocol.LowerBoundKind
 	}
-	assert.Equal(t, manual, published)
-
-	event := waitForLowerBound(t, sub.Events, time.Second)
-	assert.Equal(t, protocol.LogsBound, event.Type)
-	assert.Equal(t, int64(60), event.Bound)
+	got := make(map[protocol.LowerBoundType]published)
+	for range 4 {
+		event := waitForLowerBound(t, sub.Events, time.Second)
+		got[event.Type] = published{event.Bound, event.Kind}
+	}
+	// the block detector keeps running for logs, its block output is dropped
+	assert.Equal(t, map[protocol.LowerBoundType]published{
+		protocol.StateBound: {1, protocol.LowerBoundFixed},
+		protocol.TraceBound: {1, protocol.LowerBoundFixed},
+		protocol.BlockBound: {10, protocol.LowerBoundFixed},
+		protocol.LogsBound:  {60, protocol.LowerBoundDetected},
+	}, got)
 	assertNoLowerBound(t, sub.Events, 100*time.Millisecond)
 
 	// configured bounds are static: a non-zero average speed must not move them
@@ -373,18 +381,135 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 	blockDetector.AssertExpectations(t)
 }
 
-func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
-	processor := lower_bounds.WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]int64{protocol.StateBound: 5}, nil)
-	require.NotNil(t, processor)
-	sub := processor.Subscribe("sub-1")
-	defer sub.Unsubscribe()
-	processor.Start()
-	defer processor.Stop()
+// resettableDetector is a detector that counts how often it was told to forget.
+type resettableDetector struct {
+	*mocks.LowerBoundDetectorMock
+	resets int
+}
 
-	event := waitForLowerBound(t, sub.Events, time.Second)
-	assert.Equal(t, protocol.StateBound, event.Type)
-	assert.Equal(t, int64(5), event.Bound)
-	assertNoLowerBound(t, sub.Events, 50*time.Millisecond)
-	assert.True(t, processor.Running())
-	assert.Equal(t, int64(5), processor.PredictLowerBound(protocol.StateBound, 0))
+func (r *resettableDetector) Reset() {
+	r.resets++
+}
+
+func lowerBoundServiceReporting(t *testing.T, bounds ...int64) (*lower_bounds.GenericLowerBoundProcessor, *mocks.LowerBoundDetectorMock) {
+	t.Helper()
+
+	detector := mocks.NewLowerBoundDetectorMock()
+	for index, bound := range bounds {
+		// a later timestamp per report: LowerBounds ignores a repeated timestamp
+		data := protocol.NewLowerBoundData(bound, time.Now().Unix()+int64(index), protocol.StateBound)
+		detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{data}, nil).Once()
+	}
+	detector.On("Period").Return(time.Hour).Maybe()
+
+	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(
+		context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector},
+	)
+	return service, detector
+}
+
+func TestGenericLowerBoundServiceRejectsALowerBoundWithoutReset(t *testing.T) {
+	service, _ := lowerBoundServiceReporting(t, 100, 50)
+	sub := service.Subscribe("sub-1")
+	defer sub.Unsubscribe()
+
+	done := startService(t, service)
+	assert.Equal(t, int64(100), waitForLowerBound(t, sub.Events, time.Second).Bound)
+	stopService(t, service, done)
+
+	done = startService(t, service)
+	defer stopService(t, service, done)
+	assertNoLowerBound(t, sub.Events, 60*time.Millisecond)
+}
+
+func TestGenericLowerBoundServiceAcceptsALowerBoundAfterReset(t *testing.T) {
+	service, _ := lowerBoundServiceReporting(t, 100, 50)
+	sub := service.Subscribe("sub-1")
+	defer sub.Unsubscribe()
+
+	done := startService(t, service)
+	assert.Equal(t, int64(100), waitForLowerBound(t, sub.Events, time.Second).Bound)
+	stopService(t, service, done)
+
+	service.Reset()
+	assert.Equal(t, int64(0), service.PredictLowerBound(protocol.StateBound, 0))
+
+	done = startService(t, service)
+	defer stopService(t, service, done)
+	assert.Equal(t, int64(50), waitForLowerBound(t, sub.Events, time.Second).Bound)
+}
+
+func TestGenericLowerBoundServiceResetReachesItsDetectors(t *testing.T) {
+	resettable := &resettableDetector{LowerBoundDetectorMock: mocks.NewLowerBoundDetectorMock()}
+	plain := mocks.NewLowerBoundDetectorMock()
+	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(
+		context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{resettable, plain},
+	)
+
+	service.Reset()
+
+	assert.Equal(t, 1, resettable.resets)
+}
+
+// Stop does not wait for a detection in flight, so a reset can meet the last write of the
+// run it follows.
+func TestGenericLowerBoundServiceResetIsSafeAgainstALateWrite(t *testing.T) {
+	detector := mocks.NewLowerBoundDetectorMock()
+	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+		protocol.NewLowerBoundDataNow(100, protocol.StateBound),
+	}, nil).Maybe()
+	detector.On("Period").Return(time.Millisecond).Maybe()
+	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(
+		context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector},
+	)
+
+	for range 20 {
+		done := startService(t, service)
+		time.Sleep(2 * time.Millisecond)
+		stopService(t, service, done)
+
+		service.Reset()
+		service.PredictLowerBound(protocol.StateBound, 0)
+	}
+}
+
+// lateDetector answers only after its run was stopped, the way a detection in flight does:
+// Stop cancels the context and does not wait for it.
+type lateDetector struct {
+	entered  chan struct{}
+	returned chan struct{}
+}
+
+func (l *lateDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+	close(l.entered)
+	<-ctx.Done()
+	defer close(l.returned)
+	return []protocol.LowerBoundData{protocol.NewLowerBoundDataNow(100, protocol.StateBound)}, nil
+}
+
+func (l *lateDetector) SupportedTypes() []protocol.LowerBoundType {
+	return []protocol.LowerBoundType{protocol.StateBound}
+}
+
+func (l *lateDetector) Period() time.Duration {
+	return time.Hour
+}
+
+// What a cancelled detection returns is not a verdict about the node. Written after a reset
+// it would bring back the memory the reset has just cleared.
+func TestGenericLowerBoundServiceDropsTheResultOfACancelledDetection(t *testing.T) {
+	detector := &lateDetector{entered: make(chan struct{}), returned: make(chan struct{})}
+	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(
+		context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector},
+	)
+	sub := service.Subscribe("sub-1")
+	defer sub.Unsubscribe()
+
+	done := startService(t, service)
+	<-detector.entered
+	stopService(t, service, done)
+	<-detector.returned
+
+	assertNoLowerBound(t, sub.Events, 60*time.Millisecond)
+	assert.Equal(t, int64(0), service.PredictLowerBound(protocol.StateBound, 0))
 }

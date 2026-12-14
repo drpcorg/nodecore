@@ -28,6 +28,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/dimensions"
 	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/nodecore/internal/ratelimiter"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams/blocks"
 	"github.com/drpcorg/nodecore/internal/upstreams/compatible_clients"
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
@@ -37,7 +38,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/validations"
 	"github.com/drpcorg/nodecore/internal/upstreams/ws"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/rs/zerolog/log"
 	"github.com/samber/lo"
 )
@@ -63,7 +63,7 @@ type UpstreamFactory interface {
 	Create(
 		ctx context.Context,
 		conf *config.Upstream,
-		executor failsafe.Executor[protocol.ResponseHolder],
+		executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 		upstreamIndex int,
 	) (Upstream, error)
 }
@@ -99,7 +99,7 @@ func NewGenericUpstreamFactory(
 func (f *GenericUpstreamFactory) Create(
 	ctx context.Context,
 	conf *config.Upstream,
-	executor failsafe.Executor[protocol.ResponseHolder],
+	executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 	upstreamIndex int,
 ) (Upstream, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -165,7 +165,7 @@ func (f *GenericUpstreamFactory) createUpstreamConnectors(
 	ctx context.Context,
 	conf *config.Upstream,
 	configuredChain *chains.ConfiguredChain,
-	executor failsafe.Executor[protocol.ResponseHolder],
+	executor *resilience.PolicyExecutor[protocol.ResponseHolder],
 ) (*connectorsInfo, error) {
 	apiConnectors := make([]connectors.ApiConnector, 0)
 	var headConnector connectors.ApiConnector
@@ -240,6 +240,7 @@ func createLowerBoundsProcessor(
 	ctx context.Context,
 	chainSpecific chains_specific.ChainSpecific,
 	conf *config.Upstream,
+	head lower_bounds.HeadSource,
 ) lower_bounds.LowerBoundProcessor {
 	var detected lower_bounds.LowerBoundProcessor
 	if !*conf.Options.DisableLowerBoundsDetection {
@@ -254,20 +255,20 @@ func createLowerBoundsProcessor(
 	if detected != nil && !ok {
 		log.Panic().Msgf("upstream '%s': lower-bounds needs a *GenericLowerBoundProcessor, got %T", conf.Id, detected)
 	}
-	return lower_bounds.WithManualBounds(ctx, conf.Id, manual, generic)
+	return lower_bounds.WithManualBounds(ctx, conf.Id, manual, generic, head)
 }
 
-func manualLowerBounds(bounds config.UpstreamLowerBounds) map[protocol.LowerBoundType]int64 {
+func manualLowerBounds(bounds config.UpstreamLowerBounds) map[protocol.LowerBoundType]lower_bounds.ManualBound {
 	if len(bounds) == 0 {
 		return nil
 	}
-	manual := make(map[protocol.LowerBoundType]int64, len(bounds))
+	manual := make(map[protocol.LowerBoundType]lower_bounds.ManualBound, len(bounds))
 	for name, bound := range bounds {
 		boundType, ok := protocol.ParseLowerBoundType(name)
 		if !ok {
 			log.Panic().Msgf("unknown lower bound type '%s'", name)
 		}
-		manual[boundType] = bound
+		manual[boundType] = lower_bounds.ManualBound{Value: bound.Value, Head: bound.Type == config.HeadLowerBound}
 	}
 	return manual
 }

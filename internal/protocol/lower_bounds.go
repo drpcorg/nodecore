@@ -62,10 +62,22 @@ func ParseLowerBoundType(name string) (LowerBoundType, bool) {
 	return 0, false
 }
 
+// LowerBoundKind says where a bound comes from; it stays inside nodecore.
+type LowerBoundKind int
+
+const (
+	LowerBoundDetected LowerBoundKind = iota
+	// LowerBoundFixed is a configured number; it never moves.
+	LowerBoundFixed
+	// LowerBoundHead is configured as head - N; it follows the head.
+	LowerBoundHead
+)
+
 type LowerBoundData struct {
 	Bound     int64
 	Timestamp int64
 	Type      LowerBoundType
+	Kind      LowerBoundKind
 }
 
 func NewLowerBoundData(bound, timestamp int64, boundType LowerBoundType) LowerBoundData {

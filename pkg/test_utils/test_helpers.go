@@ -35,7 +35,6 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -210,29 +209,22 @@ func TestEvmUpstream(
 	processorAggregator *event_processors.UpstreamProcessorAggregator,
 ) *upstreams.GenericUpstream {
 	index := "00012"
-	upState := utils.NewAtomic[protocol.UpstreamState]()
-	upState.Store(
-		protocol.DefaultUpstreamState(
+
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "id",
+		Chain:      chains.ETHEREUM,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     upConfig,
+		Index:      index,
+		State: protocol.DefaultUpstreamState(
 			upstreamMethods,
 			mapset.NewThreadUnsafeSet[protocol.Cap](),
-			"00012",
+			index,
 			nil,
 			nil,
 		),
-	)
-
-	return upstreams.NewGenericUpstreamWithParams(
-		"id",
-		chains.ETHEREUM,
-		[]connectors.ApiConnector{connector},
-		upConfig,
-		index,
-		upState,
-		processorAggregator,
-		nil,
-		nil,
-		false,
-	)
+		Processors: processorAggregator,
+	})
 }
 
 func NewEvmChainSpecific(connector connectors.ApiConnector) *evm_specific.EvmChainSpecificObject {
@@ -383,6 +375,11 @@ func CreateChainSupervisor() upstreams.ChainSupervisor {
 	return chainSupervisor
 }
 
+// UpstreamKey is the upstream key the events of these helpers give an upstream.
+func UpstreamKey(upId string) string {
+	return upId + "-0123456789ab"
+}
+
 func PublishEvent(chainSupervisor upstreams.ChainSupervisor, upId string, status protocol.AvailabilityStatus, caps mapset.Set[protocol.Cap]) {
 	methodsMock := mocks.NewMethodsMock()
 	methodsMock.On("GetSupportedMethods").Return(mapset.NewThreadUnsafeSet[string]("eth_getBalance"))
@@ -392,8 +389,8 @@ func PublishEvent(chainSupervisor upstreams.ChainSupervisor, upId string, status
 	time.Sleep(10 * time.Millisecond)
 }
 
-func CreateExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper] {
-	return resilience.CreateFlowExecutor()
+func CreateExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
+	return resilience.NewFlowPolicyExecutor(&config.FailsafeConfig{})
 }
 
 func createEvent(
@@ -413,6 +410,7 @@ func createEvent(
 	)
 	state.Status = status
 	state.HeadData = protocol.Block{Height: height}
+	state.UpstreamKey = UpstreamKey(id)
 
 	return protocol.UpstreamEvent{
 		Id: id,

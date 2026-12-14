@@ -152,7 +152,7 @@ func TestCreateLowerBoundsEventProcessor_ReturnsProcessorForEvm(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	chainSpecific := evm_specific.NewEvmChainSpecific(context.Background(), conf.Id, connector, []connectors.ApiConnector{connector}, chains.GetChain(chains.POLYGON.String()), conf.PollInterval, conf.Options, nil)
 
-	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific)
+	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific, nil)
 
 	assert.NotNil(t, processor)
 	assert.IsType(t, &event_processors.GenericLowerBoundEventProcessor{}, processor)
@@ -167,7 +167,7 @@ func TestCreateLowerBoundsEventProcessor_ReturnsNilWhenDisabled(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	chainSpecific := solana_specific.NewSolanaChainSpecificObject(context.Background(), chains.GetChain(chains.SOLANA.String()), conf.Id, connector, []connectors.ApiConnector{connector}, conf.Options)
 
-	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific)
+	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific, nil)
 
 	assert.Nil(t, processor)
 }
@@ -180,7 +180,7 @@ func TestCreateLowerBoundsEventProcessor_ReturnsProcessor(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	chainSpecific := solana_specific.NewSolanaChainSpecificObject(context.Background(), chains.GetChain(chains.SOLANA.String()), conf.Id, connector, []connectors.ApiConnector{connector}, conf.Options)
 
-	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific)
+	processor := upstreams.CreateLowerBoundsEventProcessor(context.Background(), conf, chainSpecific, nil)
 
 	assert.NotNil(t, processor)
 	assert.IsType(t, &event_processors.GenericLowerBoundEventProcessor{}, processor)

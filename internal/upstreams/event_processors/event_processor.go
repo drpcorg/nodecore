@@ -2,6 +2,7 @@ package event_processors
 
 import (
 	"context"
+	"sync"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/nodecore/internal/upstreams/validations"
@@ -30,10 +31,18 @@ type UpstreamStateEventProcessor interface {
 
 type Emitter func(event protocol.AbstractUpstreamStateEvent)
 
-// UpstreamProcessorAggregator is driven from two goroutines - the supervisor (Resume,
-// PartialStop) and the upstream state loop (head pause while syncing) - and needs no lock
-// of its own: each processor's start returns the undo of the nested processor it owns, so
-// its lifecycle switches both as one transition (see utils.StartFunc).
+// AdmissionCheck is a processor whose check is run once before the upstream is admitted. It
+// returns the ordinary state events its periodic run would emit for the same answers. Which
+// checks make up the admission round is decided by which processors implement it.
+type AdmissionCheck interface {
+	CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent
+}
+
+// UpstreamProcessorAggregator is driven by the upstream's state loop, and for a moment at
+// the end also by the teardown of the upstream's Stop. It needs no lock of its own: a
+// processor's lifecycle is idempotent, and each processor's start returns the undo of the
+// nested processor it owns, so its lifecycle switches both as one transition (see
+// utils.StartFunc).
 type UpstreamProcessorAggregator struct {
 	eventProcessors map[EventProcessorType]UpstreamStateEventProcessor
 }
@@ -95,11 +104,41 @@ func (u *UpstreamProcessorAggregator) StopProcessor(processorType EventProcessor
 	}
 }
 
-// IsProcessorRunning reports whether the processor of the given type is currently running;
-// false when there is no such processor.
-func (u *UpstreamProcessorAggregator) IsProcessorRunning(processorType EventProcessorType) bool {
-	processor, ok := u.eventProcessors[processorType]
-	return ok && processor.Running()
+// RunAdmissionRound runs the check of every processor that has one, concurrently, waits for
+// all of them and returns their events together. The round has no deadline of its own: every
+// check bounds its requests itself. The processors are not started by it.
+func (u *UpstreamProcessorAggregator) RunAdmissionRound(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
+	var (
+		checks sync.WaitGroup
+		mu     sync.Mutex
+		events []protocol.AbstractUpstreamStateEvent
+	)
+	for _, eventProcessor := range u.eventProcessors {
+		check, ok := eventProcessor.(AdmissionCheck)
+		if !ok {
+			continue
+		}
+		checks.Go(func() {
+			found := check.CheckOnce(ctx)
+
+			mu.Lock()
+			defer mu.Unlock()
+			events = append(events, found...)
+		})
+	}
+	checks.Wait()
+
+	return events
+}
+
+// Reset tells every processor that remembers the node to forget it. The state loop calls it
+// right before the upstream is admitted, while those processors are stopped.
+func (u *UpstreamProcessorAggregator) Reset() {
+	for _, eventProcessor := range u.eventProcessors {
+		if resetter, ok := eventProcessor.(utils.Resetter); ok {
+			resetter.Reset()
+		}
+	}
 }
 
 func (u *UpstreamProcessorAggregator) IsHealthProcessorDisabled() bool {

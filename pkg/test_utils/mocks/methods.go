@@ -54,6 +54,14 @@ func (m *MethodsProcessorMock) Subscribe(name string) *utils.Subscription[mapset
 	return m.subManager.Subscribe(name)
 }
 
+func (m *MethodsProcessorMock) DetectOnce(ctx context.Context) (mapset.Set[string], bool) {
+	args := m.Called(ctx)
+	if args.Get(0) == nil {
+		return nil, args.Bool(1)
+	}
+	return args.Get(0).(mapset.Set[string]), args.Bool(1)
+}
+
 func (m *MethodsProcessorMock) Publish(unsupported mapset.Set[string]) {
 	m.subManager.Publish(unsupported)
 }

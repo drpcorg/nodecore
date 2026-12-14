@@ -41,8 +41,8 @@ func (lb *LowerBounds) UpdateBound(newBound protocol.LowerBoundData) {
 	}
 
 	switch {
-	case newBound.Bound == 1:
-		lb.resetBound(coeffs, newBound, 0.0, 1.0)
+	case isFlat(newBound):
+		lb.resetBound(coeffs, newBound, 0.0, float64(newBound.Bound))
 
 	case newBound.Bound < lastBound.Bound || newBound.Bound-lastBound.Bound >= 100000:
 		lb.resetBound(coeffs, newBound, lb.averageSpeed, lb.calculateB(newBound))
@@ -57,17 +57,30 @@ func (lb *LowerBounds) UpdateBound(newBound protocol.LowerBoundData) {
 	}
 }
 
+// Reset forgets the history and the coefficients of every bound type.
+func (lb *LowerBounds) Reset() {
+	lb.lowerBounds.Range(func(boundType protocol.LowerBoundType, _ *LowerBoundCoeffs) bool {
+		lb.lowerBounds.Delete(boundType)
+		return true
+	})
+}
+
 func (lb *LowerBounds) initBound(newBound protocol.LowerBoundData) {
 	coeffs := NewLowerBoundCoeffs()
 	coeffs.addBound(newBound)
 
-	if newBound.Bound == 1 {
-		coeffs.updateCoeffs(0.0, 1.0)
+	if isFlat(newBound) {
+		coeffs.updateCoeffs(0.0, float64(newBound.Bound))
 	} else {
 		coeffs.updateCoeffs(lb.averageSpeed, lb.calculateB(newBound))
 	}
 
 	lb.lowerBounds.Store(newBound.Type, coeffs)
+}
+
+// isFlat bounds never move: the archive bound 1 and configured fixed bounds.
+func isFlat(bound protocol.LowerBoundData) bool {
+	return bound.Bound == 1 || bound.Kind == protocol.LowerBoundFixed
 }
 
 func (lb *LowerBounds) resetBound(
@@ -131,6 +144,8 @@ func (lb *LowerBounds) GetAllBounds(boundType protocol.LowerBoundType) []protoco
 func (lb *LowerBounds) calculateB(bound protocol.LowerBoundData) float64 {
 	return float64(bound.Bound) - (lb.averageSpeed * float64(bound.Timestamp))
 }
+
+var _ utils.Resetter = (*LowerBounds)(nil)
 
 // to predict the next lower bound we use linear regression, y = kx + b,
 // where x - current time, y - the predicted bound.

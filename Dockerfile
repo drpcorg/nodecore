@@ -1,5 +1,5 @@
 # Build stage
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 WORKDIR /app
 
 # Install build dependencies
@@ -30,7 +30,7 @@ RUN go run cmd/chains/init_chains.go && \
 # distroless/static ships CA certificates, tzdata and a built-in nonroot user (uid 65532).
 # debian13: its ca-certificates (20250419+deb13u1) distrusts the compromised eMudhra
 # intermediates; static-debian12 still ships 20250419~deb12u1, which trusts them.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:25ac8f0c3b2334a9eb05452266bd4697864a8c8ef0ef71e5e6480d7f92868329
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /app
 
 # Copy binary from builder stage

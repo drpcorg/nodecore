@@ -15,7 +15,6 @@ import (
 	choice "github.com/drpcorg/nodecore/internal/upstreams/fork_choice"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/utils"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/rs/zerolog/log"
 )
 
@@ -61,7 +60,7 @@ type GenericUpstreamSupervisor struct {
 
 	eventsChan      chan supervisorEvent
 	upstreamsConfig *config.UpstreamConfig
-	executor        failsafe.Executor[*protocol.ResponseHolderWrapper]
+	executor        *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper]
 	tracker         dimensions.DimensionTracker
 
 	upstreamIndicesCounter int
@@ -85,7 +84,7 @@ func NewGenericUpstreamSupervisor(
 		eventsChan:                make(chan supervisorEvent, 1000),
 		upstreamsConfig:           upstreamsConfig,
 		tracker:                   tracker,
-		executor:                  createFlowExecutor(upstreamsConfig.FailsafeConfig),
+		executor:                  resilience.NewFlowPolicyExecutor(upstreamsConfig.FailsafeConfig),
 		upstreamIndicesCounter:    1,
 		upstreamFactory:           upstreamFactory,
 		removalGrace:              removalGracePeriod,
@@ -121,7 +120,7 @@ func (b *GenericUpstreamSupervisor) GetUpstream(upstreamId string) Upstream {
 	return nil
 }
 
-func (b *GenericUpstreamSupervisor) GetExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper] {
+func (b *GenericUpstreamSupervisor) GetExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
 	return b.executor
 }
 
@@ -210,29 +209,6 @@ func sortedOrNil(ids []string) []string {
 	return ids
 }
 
-func createFlowExecutor(failsafeConfig *config.FailsafeConfig) failsafe.Executor[*protocol.ResponseHolderWrapper] {
-	policies := make([]failsafe.Policy[*protocol.ResponseHolderWrapper], 0)
-
-	if failsafeConfig.HedgeConfig != nil {
-		policies = append(policies, resilience.CreateFlowParallelHedgePolicy(failsafeConfig.HedgeConfig))
-	}
-	if failsafeConfig.RetryConfig != nil {
-		policies = append(policies, resilience.CreateFlowRetryPolicy(failsafeConfig.RetryConfig))
-	}
-
-	return resilience.CreateFlowExecutor(policies...)
-}
-
-func createUpstreamExecutor(failsafeConfig *config.FailsafeConfig) failsafe.Executor[protocol.ResponseHolder] {
-	policies := make([]failsafe.Policy[protocol.ResponseHolder], 0)
-
-	if failsafeConfig.RetryConfig != nil {
-		policies = append(policies, resilience.CreateUpstreamRetryPolicy(failsafeConfig.RetryConfig))
-	}
-
-	return resilience.CreateUpstreamExecutor(policies...)
-}
-
 // createUpstreams builds the instances in parallel and waits for that. Creation is local
 // work (no dial, no probe, nothing started), so it is safe while an older instance of the same
 // id is still running. A creation failure is a config or environment error (connector
@@ -250,7 +226,7 @@ func (b *GenericUpstreamSupervisor) createUpstreams(confs []*config.Upstream) []
 		b.upstreamIndicesCounter++
 
 		creations.Go(func() {
-			up, err := b.upstreamFactory.Create(b.ctx, conf, createUpstreamExecutor(conf.FailsafeConfig), index)
+			up, err := b.upstreamFactory.Create(b.ctx, conf, resilience.NewUpstreamPolicyExecutor(conf.FailsafeConfig), index)
 			if err != nil {
 				log.Error().Err(err).Msgf("couldn't create upstream %s", conf.Id)
 				return
@@ -271,20 +247,22 @@ func (b *GenericUpstreamSupervisor) startUpstream(conf *config.Upstream, up Upst
 		stop:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
-	// Stored before Start so an event emitted during Start never reaches processEvents
-	// before GetUpstream can resolve it.
+	// Stored before Start: the chain supervisor resolves an upstream by id when it sends it
+	// a head-lag update, and it must find the instance whose events it is processing.
 	b.upstreams.Store(up.GetId(), running)
 	go b.runUpstream(running)
 }
 
 // runUpstream subscribes, starts the upstream and forwards its events into eventsChan.
-// Subscribing before Start keeps the InitUpstreamStateEvent that Start publishes, which
-// carries the initial state including the config-defined labels. On stop it pushes a
+// Subscribing before Start keeps the ValidUpstreamEvent the upstream publishes when it is
+// admitted, which carries its state including the config-defined labels. On stop it pushes a
 // synthesized RemoveUpstreamEvent as its last event, waits until processEvents has handled
 // it and exits: that exit is the deregistration, nothing the instance publishes afterwards
-// has a subscriber. The wait matters for a replaced id: processEvents resolves the Remove
-// against the upstream map when it dequeues it, so the replacement must not be stored
-// under the same id before then.
+// has a subscriber. The wait matters for a replaced id: the chain supervisor keeps its
+// per-upstream state by id and resolves the upstream by id when it sends a head-lag update,
+// so it must be handed everything of the old instance, the Remove last, before the
+// replacement is stored under the same id. Otherwise a lag computed from the old instance's
+// head could be sent to the new one.
 func (b *GenericUpstreamSupervisor) runUpstream(running *runningUpstream) {
 	defer close(running.done)
 	up := running.upstream
@@ -360,19 +338,6 @@ func (b *GenericUpstreamSupervisor) processEvents() {
 				if !exists {
 					chainSupervisor.Start()
 					b.subChainSupervisorManager.Publish(&AddChainSupervisorEvent{chainSupervisor})
-				}
-
-				switch event.EventType.(type) {
-				case *protocol.RemoveUpstreamEvent:
-					upstream := b.GetUpstream(event.Id)
-					if upstream != nil {
-						upstream.PartialStop()
-					}
-				case *protocol.ValidUpstreamEvent:
-					upstream := b.GetUpstream(event.Id)
-					if upstream != nil {
-						upstream.Resume()
-					}
 				}
 
 				chainSupervisor.PublishUpstreamEvent(event)

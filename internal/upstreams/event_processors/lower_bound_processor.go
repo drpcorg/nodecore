@@ -25,6 +25,13 @@ func (b *GenericLowerBoundEventProcessor) PredictLowerBound(boundType protocol.L
 	return b.lowerBoundProcessor.PredictLowerBound(boundType, timeOffset)
 }
 
+// Reset makes the lower-bound processor forget the bounds of the node it has been tracking.
+func (b *GenericLowerBoundEventProcessor) Reset() {
+	if resetter, ok := b.lowerBoundProcessor.(utils.Resetter); ok {
+		resetter.Reset()
+	}
+}
+
 func (b *GenericLowerBoundEventProcessor) Type() EventProcessorType {
 	return LowerBoundEventProcessorType
 }
@@ -35,7 +42,7 @@ func (b *GenericLowerBoundEventProcessor) SetEmitter(emitter Emitter) {
 
 func (b *GenericLowerBoundEventProcessor) Start() {
 	b.lifecycle.Start(func(ctx context.Context) (func(), error) {
-		// subscribe first: the processor publishes configured bounds synchronously in Start
+		// subscribe before Start, so no published bound is missed
 		boundSub := b.lowerBoundProcessor.Subscribe(fmt.Sprintf("%s_lower_bounds", b.upstreamId))
 
 		b.lowerBoundProcessor.Start()
@@ -84,3 +91,4 @@ func NewGenericLowerBoundEventProcessor(
 }
 
 var _ LowerBoundEventProcessor = (*GenericLowerBoundEventProcessor)(nil)
+var _ utils.Resetter = (*GenericLowerBoundEventProcessor)(nil)

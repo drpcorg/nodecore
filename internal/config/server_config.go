@@ -13,27 +13,34 @@ import (
 )
 
 type ServerConfig struct {
-	Port            int              `yaml:"port"`
-	GrpcPort        int              `yaml:"grpc-port"`
-	MetricsPort     int              `yaml:"metrics-port"`
-	PprofPort       int              `yaml:"pprof-port"`
-	HealthPort      int              `yaml:"health-port"`
-	TlsConfig       *TlsConfig       `yaml:"tls"`
-	PyroscopeConfig *PyroscopeConfig `yaml:"pyroscope-config"`
-	GrpcAuthConfig  *GrpcAuthConfig  `yaml:"grpc-auth"`
-	TorUrl          string           `yaml:"tor-url"`
+	Port            int              `yaml:"port,omitempty"`
+	GrpcPort        int              `yaml:"grpc-port,omitempty"`
+	MetricsPort     int              `yaml:"metrics-port,omitempty"`
+	PprofPort       int              `yaml:"pprof-port,omitempty"`
+	HealthPort      int              `yaml:"health-port,omitempty"`
+	TlsConfig       *TlsConfig       `yaml:"tls,omitempty"`
+	PyroscopeConfig *PyroscopeConfig `yaml:"pyroscope-config,omitempty"`
+	GrpcAuthConfig  *GrpcAuthConfig  `yaml:"grpc-auth,omitempty"`
+	TorUrl          string           `yaml:"tor-url,omitempty"`
 	// GrpcIngressPort runs the chain-ingress gRPC server: native gRPC clients
 	// call chain methods ("/sui.rpc.v2.../GetObject") directly, with the chain
 	// and api key in the x-nodecore-chain / x-nodecore-key metadata. It is a separate
 	// server from the dshackle one on grpc-port (different clients, auth and
 	// codec), reusing the same tls config. 0 (the default) disables it.
-	GrpcIngressPort int `yaml:"grpc-ingress-port"`
+	GrpcIngressPort int `yaml:"grpc-ingress-port,omitempty"`
 	// TrustedProxies lists CIDRs (or bare IPs) of reverse proxies in front of
 	// nodecore. X-Forwarded-For is only honored when the direct peer matches one
 	// of these; otherwise the direct peer is used as the client IP. Empty (the
 	// default) keeps the legacy behavior of treating every X-Forwarded-For entry
 	// as a client IP.
-	TrustedProxies []string `yaml:"trusted-proxies"`
+	TrustedProxies []string `yaml:"trusted-proxies,omitempty"`
+	// RoutingHeaders lets a client restrict a request to a config group-label
+	// (X-Nodecore-Group-Label) or to named upstreams (X-Nodecore-Upstream-Id).
+	// Off by default: the headers override the routing the operator configured.
+	RoutingHeaders bool `yaml:"routing-headers,omitempty"`
+	// Limits bounds what a single client request may ask of nodecore. Nothing
+	// is limited unless a field is set.
+	Limits *LimitsConfig `yaml:"limits,omitempty"`
 
 	// trustedProxyPrefixes is TrustedProxies parsed once during validation.
 	trustedProxyPrefixes []netip.Prefix
@@ -48,14 +55,40 @@ func (s *ServerConfig) TrustedProxyPrefixes() []netip.Prefix {
 	return s.trustedProxyPrefixes
 }
 
+// LimitsConfig holds the client request limits. Every field is optional and
+// its zero value means "no limit".
+type LimitsConfig struct {
+	// MaxRequestSize caps one request as the handler reads it: an HTTP body
+	// (after decoding, when it arrives compressed) or one WebSocket message.
+	// A size string such as "512KB" or "32MB".
+	MaxRequestSize string `yaml:"max-request-size,omitempty"`
+	// MaxBatchSize caps the number of items in one JSON-RPC batch, over HTTP
+	// and WebSocket alike.
+	MaxBatchSize int `yaml:"max-batch-size,omitempty"`
+}
+
+// MaxRequestBytes is MaxRequestSize in bytes, or 0 when no limit is set.
+func (l *LimitsConfig) MaxRequestBytes() int64 {
+	if l.MaxRequestSize == "" {
+		return 0
+	}
+	// the string is checked by validate at config load; a hand-built config
+	// with a malformed size limits nothing rather than everything
+	maxRequestBytes, err := parseSize(l.MaxRequestSize)
+	if err != nil {
+		return 0
+	}
+	return maxRequestBytes
+}
+
 const SecureSignedLabel = "secure-signed"
 
 type GrpcAuthConfig struct {
 	Enabled                bool          `yaml:"enabled"`
-	PublicKeyOwner         string        `yaml:"public-key-owner"`
-	ProviderPrivateKeyPath string        `yaml:"provider-private-key-path"`
-	ExternalPublicKeyPath  string        `yaml:"external-public-key-path"`
-	SessionTTL             time.Duration `yaml:"session-ttl"`
+	PublicKeyOwner         string        `yaml:"public-key-owner,omitempty"`
+	ProviderPrivateKeyPath string        `yaml:"provider-private-key-path,omitempty"`
+	ExternalPublicKeyPath  string        `yaml:"external-public-key-path,omitempty"`
+	SessionTTL             time.Duration `yaml:"session-ttl,omitempty"`
 }
 
 func (g *GrpcAuthConfig) Disabled() bool {
@@ -88,9 +121,9 @@ func (p *PyroscopeConfig) GetAdditionalTags() map[string]string {
 
 type TlsConfig struct {
 	Enabled     bool   `yaml:"enabled"`
-	Certificate string `yaml:"certificate"`
-	Key         string `yaml:"key"`
-	Ca          string `yaml:"ca"`
+	Certificate string `yaml:"certificate,omitempty"`
+	Key         string `yaml:"key,omitempty"`
+	Ca          string `yaml:"ca,omitempty"`
 }
 
 func (s *ServerConfig) validate() error {
@@ -152,6 +185,22 @@ func (s *ServerConfig) validate() error {
 		return err
 	}
 
+	if err := s.Limits.validate(); err != nil {
+		return fmt.Errorf("limits validation error - %s", err.Error())
+	}
+
+	return nil
+}
+
+func (l *LimitsConfig) validate() error {
+	if l.MaxRequestSize != "" {
+		if _, err := parseSize(l.MaxRequestSize); err != nil {
+			return fmt.Errorf("max-request-size: %s", err.Error())
+		}
+	}
+	if l.MaxBatchSize < 0 {
+		return errors.New("max-batch-size must not be negative")
+	}
 	return nil
 }
 

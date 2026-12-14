@@ -19,6 +19,7 @@ type UpstreamRestRequest struct {
 	requestParams *RequestParams
 	specMethod    *specs.Method
 	observer      *RequestObserver
+	options       RequestOptions
 	selectors     []RequestSelector
 	isStream      bool
 
@@ -114,6 +115,11 @@ func (u *UpstreamRestRequest) RequestHash() string {
 
 func (u *UpstreamRestRequest) RequestParams() *RequestParams {
 	return u.requestParams
+}
+
+// RequestOptions is never nil: the options live in the request itself.
+func (u *UpstreamRestRequest) RequestOptions() *RequestOptions {
+	return &u.options
 }
 
 func (u *UpstreamRestRequest) Selectors() []RequestSelector {

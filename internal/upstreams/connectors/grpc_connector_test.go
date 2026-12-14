@@ -242,6 +242,34 @@ func TestGrpcConnectorReceivesResponsesAboveDefaultGrpcLimit(t *testing.T) {
 	assert.Greater(t, len(response.ResponseResult()), 4<<20)
 }
 
+func grpcMaxResponseSize(size string) *config.ApiConnectorConfig {
+	return &config.ApiConnectorConfig{
+		Url:      "grpc://bufnet",
+		Settings: &config.ConnectorSettings{Grpc: &config.GrpcConnectorSettings{MaxResponseSize: size}},
+	}
+}
+
+// settings.grpc.max-response-size replaces the default cap: a response above it is
+// refused by grpc-go with RESOURCE_EXHAUSTED, one below it goes through
+func TestGrpcConnectorHonoursConfiguredMaxResponseSize(t *testing.T) {
+	token := strings.Repeat("a", 2<<20)
+	stub := &authServerStub{handler: func(_ context.Context, _ *dshackle.AuthRequest) (*dshackle.AuthResponse, error) {
+		return &dshackle.AuthResponse{ProviderToken: token}, nil
+	}}
+
+	capped := startGrpcConnector(t, grpcMaxResponseSize("1MB"), stub)
+	response := capped.SendRequest(t.Context(), grpcAuthRequest(t, "t", nil))
+	require.True(t, response.HasError())
+	grpcStatus, ok := protocol.GrpcStatusFromError(response.GetError())
+	require.True(t, ok)
+	assert.Equal(t, codes.ResourceExhausted, grpcStatus.Code)
+
+	roomy := startGrpcConnector(t, grpcMaxResponseSize("3MB"), stub)
+	response = roomy.SendRequest(t.Context(), grpcAuthRequest(t, "t", nil))
+	require.False(t, response.HasError(), "unexpected error: %v", response.GetError())
+	assert.Greater(t, len(response.ResponseResult()), 2<<20)
+}
+
 // error replies carry the upstream's filtered metadata too - RESOURCE_EXHAUSTED
 // trailers (rate-limit hints) are exactly the ones a client needs
 func TestGrpcConnectorRetryableErrorKeepsResponseMetadata(t *testing.T) {
@@ -436,6 +464,30 @@ func TestGrpcConnectorServerStreamStatusErrorIsTheTerminalFrame(t *testing.T) {
 	assert.NotEmpty(t, grpcStatus.StatusProto, "typed details ride along")
 	assert.Equal(t, []string{"0"}, terminal.ResponseTrailers()["x-rate-limit"])
 	assert.Equal(t, "up-id", terminal.GetUpstreamId())
+}
+
+// the cap applies per frame of a server stream too: a frame above it ends the
+// stream with RESOURCE_EXHAUSTED after the frames that fit
+func TestGrpcConnectorServerStreamHonoursConfiguredMaxResponseSize(t *testing.T) {
+	connector := startGrpcStreamConnector(t, grpcMaxResponseSize("1MB"), func(stream grpc.ServerStream) error {
+		recvChain(t, stream)
+		if err := stream.SendMsg(&dshackle.ChainHead{Height: 1}); err != nil {
+			return err
+		}
+		return stream.SendMsg(&dshackle.ChainHead{Height: 2, BlockId: strings.Repeat("a", 2<<20)})
+	})
+
+	response, err := connector.Subscribe(t.Context(), grpcStreamRequest(t, suiSubscribeCheckpoints, nil))
+	require.NoError(t, err)
+	frames := collectFrames(t, response)
+
+	require.Len(t, frames, 2)
+	assert.Equal(t, uint64(1), decodeHead(t, frames[0]))
+	terminal := frames[1].(*protocol.GrpcSubResponse)
+	require.NotNil(t, terminal.GetError())
+	grpcStatus, ok := protocol.GrpcStatusFromError(terminal.GetError())
+	require.True(t, ok)
+	assert.Equal(t, codes.ResourceExhausted, grpcStatus.Code)
 }
 
 // A server that rejects the call before sending anything still answers through

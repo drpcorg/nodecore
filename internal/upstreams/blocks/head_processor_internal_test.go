@@ -84,30 +84,92 @@ func (s *stubSpecific) SubscribeHeadRequest() (protocol.RequestHolder, error) {
 }
 
 func TestCreateHead(t *testing.T) {
-	options := &chains.Options{InternalTimeout: time.Second}
+	ethereum := chains.GetChain(chains.ETHEREUM.String())
+	enabled := resolvedThrottle()
+	disabled := resolvedThrottle()
+	disabled.Enabled = new(false)
+
 	tests := []struct {
 		name          string
 		connectorType specs.ApiConnectorType
 		headMode      config.HeadMode
 		subErr        error
 		expected      Head
+		// throttled is the head built when the head throttle is enabled: only a
+		// subscription head is wrapped
+		throttled Head
 	}{
-		{"json-rpc polls regardless of head-mode", specs.JsonRpcConnector, config.HeadModeSubscribe, nil, &RpcHead{}},
-		{"rest polls", specs.RestConnector, config.HeadModeSubscribe, nil, &RpcHead{}},
-		{"tendermint polls", specs.TendermintConnector, config.HeadModeSubscribe, nil, &RpcHead{}},
-		{"websocket subscribes regardless of head-mode", specs.WebsocketConnector, config.HeadModePoll, nil, &SubscriptionHead{}},
-		{"grpc poll mode", specs.GrpcConnector, config.HeadModePoll, nil, &RpcHead{}},
-		{"grpc subscribe mode with support", specs.GrpcConnector, config.HeadModeSubscribe, nil, &SubscriptionHead{}},
-		{"grpc subscribe mode without chain support falls back to polling", specs.GrpcConnector, config.HeadModeSubscribe, ErrUnsupportedHeadSubscriptions, &RpcHead{}},
-		{"grpc subscribe mode with a real error stays a subscription head", specs.GrpcConnector, config.HeadModeSubscribe, errors.New("marshal failed"), &SubscriptionHead{}},
+		{"json-rpc polls regardless of head-mode", specs.JsonRpcConnector, config.HeadModeSubscribe, nil, &RpcHead{}, &RpcHead{}},
+		{"rest polls", specs.RestConnector, config.HeadModeSubscribe, nil, &RpcHead{}, &RpcHead{}},
+		{"tendermint polls", specs.TendermintConnector, config.HeadModeSubscribe, nil, &RpcHead{}, &RpcHead{}},
+		{"websocket subscribes regardless of head-mode", specs.WebsocketConnector, config.HeadModePoll, nil, &SubscriptionHead{}, &ThrottledHead{}},
+		{"grpc poll mode", specs.GrpcConnector, config.HeadModePoll, nil, &RpcHead{}, &RpcHead{}},
+		{"grpc subscribe mode with support", specs.GrpcConnector, config.HeadModeSubscribe, nil, &SubscriptionHead{}, &ThrottledHead{}},
+		{"grpc subscribe mode without chain support falls back to polling", specs.GrpcConnector, config.HeadModeSubscribe, ErrUnsupportedHeadSubscriptions, &RpcHead{}, &RpcHead{}},
+		{"grpc subscribe mode with a real error stays a subscription head", specs.GrpcConnector, config.HeadModeSubscribe, errors.New("marshal failed"), &SubscriptionHead{}, &ThrottledHead{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			connector := &stubConnector{connectorType: tt.connectorType}
-			head := createHead(t.Context(), "id", time.Second, tt.headMode, connector, &stubSpecific{subErr: tt.subErr}, options)
-			assert.IsType(t, tt.expected, head)
+			create := func(throttle *config.HeadThrottleConfig) Head {
+				upConfig := &config.Upstream{
+					Id:           "id",
+					PollInterval: time.Second,
+					HeadMode:     tt.headMode,
+					Options:      &chains.Options{InternalTimeout: time.Second},
+					HeadThrottle: throttle,
+				}
+				return createHead(t.Context(), upConfig, ethereum, connector, &stubSpecific{subErr: tt.subErr})
+			}
+
+			assert.IsType(t, tt.expected, create(nil))
+			assert.IsType(t, tt.expected, create(disabled))
+			assert.IsType(t, tt.throttled, create(enabled))
 		})
 	}
+}
+
+func TestCreateHeadThrottlesTheSubscriptionHead(t *testing.T) {
+	connector := &stubConnector{connectorType: specs.WebsocketConnector}
+	upConfig := &config.Upstream{
+		Id:           "id",
+		PollInterval: time.Second,
+		HeadMode:     config.HeadModeSubscribe,
+		Options:      &chains.Options{InternalTimeout: time.Second},
+		HeadThrottle: resolvedThrottle(),
+	}
+	created := createHead(t.Context(), upConfig, chains.GetChain(chains.ETHEREUM.String()), connector, &stubSpecific{})
+
+	throttled, ok := created.(*ThrottledHead)
+	require.True(t, ok)
+	assert.IsType(t, &SubscriptionHead{}, throttled.inner)
+	assert.InDelta(t, 100, throttled.limits.allowedPerCheck, 0.001)
+}
+
+func TestHeadNoUpdatesTimeoutIsTheSameForAThrottledHead(t *testing.T) {
+	// a subscription head waits one block time longer on a slow chain; wrapping it must
+	// not lose that, or a quiet Bitcoin head is told to resubscribe between blocks
+	connector := &stubConnector{connectorType: specs.WebsocketConnector}
+	upstreamWith := func(throttle *config.HeadThrottleConfig) *config.Upstream {
+		return &config.Upstream{
+			Id:           "id",
+			ChainName:    chains.BITCOIN.String(),
+			HeadMode:     config.HeadModeSubscribe,
+			PollInterval: time.Second,
+			Options:      &chains.Options{InternalTimeout: time.Second},
+			HeadThrottle: throttle,
+		}
+	}
+	disabled := resolvedThrottle()
+	disabled.Enabled = new(false)
+
+	plain := NewGenericHeadProcessor(t.Context(), upstreamWith(disabled), connector, &stubSpecific{}, nil)
+	wrapped := NewGenericHeadProcessor(t.Context(), upstreamWith(resolvedThrottle()), connector, &stubSpecific{}, nil)
+
+	require.IsType(t, &SubscriptionHead{}, plain.head)
+	require.IsType(t, &ThrottledHead{}, wrapped.head)
+	assert.Equal(t, 11*time.Minute, plain.headNoUpdatesTimeout)
+	assert.Equal(t, plain.headNoUpdatesTimeout, wrapped.headNoUpdatesTimeout)
 }
 
 func TestGenericHeadProcessorUpdateHeadDoesNotBlockWhenStopped(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds/beacon_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -224,4 +225,40 @@ func TestBeaconBlobLowerBoundArchive(t *testing.T) {
 	mockBlobSlots(connector, blobDenebFrom)
 
 	assert.Equal(t, blobDenebFrom, detectBlobBound(t, connector))
+}
+
+// The beacon detectors keep their calculator in a field, so forgetting has to be forwarded.
+func TestBeaconBlockLowerBoundDetectorResetForgetsTheBound(t *testing.T) {
+	connector := mocks.NewConnectorMock()
+	mockHead(connector)
+	retainedFrom := prunedBelow
+	connector.On("SendRequest", mock.Anything, mock.MatchedBy(func(r protocol.RequestHolder) bool {
+		slot, ok := blockPathSlot(r)
+		return ok && slot >= retainedFrom
+	})).Return(protocol.NewHttpUpstreamResponse("1", []byte(`{"data":{"message":{"slot":"1"}}}`), 200, protocol.Rest))
+	connector.On("SendRequest", mock.Anything, mock.MatchedBy(func(r protocol.RequestHolder) bool {
+		slot, ok := blockPathSlot(r)
+		return ok && slot < retainedFrom
+	})).Return(protocol.NewHttpUpstreamResponse("1", []byte(`{"code":404,"message":"NOT_FOUND: beacon block"}`), 200, protocol.Rest))
+
+	blockDetector := beacon_bounds.NewBeaconChainLowerBoundDetectors(
+		"id", chains.GetChain("eth-beacon-chain").Chain, 5*time.Second, connector,
+	)[0]
+	detect := func() int64 {
+		bounds, err := blockDetector.DetectLowerBound(context.Background())
+		require.NoError(t, err)
+		require.Len(t, bounds, 1)
+		return bounds[0].Bound
+	}
+	require.Equal(t, prunedBelow, detect())
+
+	// the node comes back with older blocks
+	retainedFrom = 10
+	require.Equal(t, prunedBelow, detect(), "the remembered bound is confirmed, not searched again")
+
+	resetter, ok := blockDetector.(utils.Resetter)
+	require.True(t, ok)
+	resetter.Reset()
+
+	assert.Equal(t, int64(10), detect())
 }

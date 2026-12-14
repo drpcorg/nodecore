@@ -17,6 +17,7 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNoopIntegrityHandler(t *testing.T) {
@@ -122,8 +123,7 @@ func TestEthBlockNumberIntegrityHandlerNotHandledIfCantParseNumber(t *testing.T)
 func TestEthBlockNumberIntegrityHandlerResponseBlockIsGreaterThanHead(t *testing.T) {
 	chainSupervisor, newMethods := createChainSupervisor()
 	go chainSupervisor.Start()
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("id", protocol.Available, protocol.NewBlockWithHeight(100), newMethods))
-	time.Sleep(10 * time.Millisecond)
+	publishEventsWithHeads(t, chainSupervisor, test_utils.CreateEvent("id", protocol.Available, protocol.NewBlockWithHeight(100), newMethods))
 
 	req, _ := protocol.NewInternalUpstreamJsonRpcRequest(specs.EthBlockNumber, nil, chains.ETHEREUM)
 	response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`"0x1111"`), protocol.JsonRpc)
@@ -139,11 +139,14 @@ func TestEthBlockNumberIntegrityHandlerResponseBlockIsGreaterThanHead(t *testing
 func TestEthBlockNumberIntegrityHandlerShouldSentRequest(t *testing.T) {
 	chainSupervisor, newMethods := createChainSupervisor()
 	go chainSupervisor.Start()
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(5), newMethods))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("100", protocol.Available, protocol.NewBlockWithHeight(4), newMethods))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("23", protocol.Available, protocol.NewBlockWithHeight(108), newMethods))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("25", protocol.Available, protocol.NewBlockWithHeight(150), newMethods))
-	time.Sleep(10 * time.Millisecond)
+	publishEventsWithHeads(
+		t,
+		chainSupervisor,
+		test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(5), newMethods),
+		test_utils.CreateEvent("100", protocol.Available, protocol.NewBlockWithHeight(4), newMethods),
+		test_utils.CreateEvent("23", protocol.Available, protocol.NewBlockWithHeight(108), newMethods),
+		test_utils.CreateEvent("25", protocol.Available, protocol.NewBlockWithHeight(150), newMethods),
+	)
 
 	req, _ := protocol.NewInternalUpstreamJsonRpcRequest(specs.EthBlockNumber, nil, chains.ETHEREUM)
 	response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`"0x5"`), protocol.JsonRpc)
@@ -159,8 +162,7 @@ func TestEthBlockNumberIntegrityHandlerShouldSentRequest(t *testing.T) {
 func TestEthBlockNumberIntegrityHandlerNoUpstreams(t *testing.T) {
 	chainSupervisor, newMethods := createChainSupervisor()
 	go chainSupervisor.Start()
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(100), newMethods))
-	time.Sleep(10 * time.Millisecond)
+	publishEventsWithHeads(t, chainSupervisor, test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(100), newMethods))
 
 	req, _ := protocol.NewInternalUpstreamJsonRpcRequest(specs.EthBlockNumber, nil, chains.ETHEREUM)
 	response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`"0x5"`), protocol.JsonRpc)
@@ -256,10 +258,7 @@ func TestEthGetBlockByNumberIntegrityHandlerLatestResponseBlockIsGreaterThanHead
 		t.Run(test.name, func(te *testing.T) {
 			chainSupervisor, newMethods := createChainSupervisor()
 			go chainSupervisor.Start()
-			for _, event := range test.events(newMethods) {
-				publishEventWithHead(chainSupervisor, event)
-			}
-			time.Sleep(10 * time.Millisecond)
+			publishEventsWithHeads(te, chainSupervisor, test.events(newMethods)...)
 
 			req, _ := protocol.NewUpstreamJsonRpcRequestWithSpecMethod(specs.EthGetBlockByNumber, []any{test.param, false}, spec)
 			response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`{"number": "0x1111"}`), protocol.JsonRpc)
@@ -322,10 +321,7 @@ func TestEthGetBlockByNumberIntegrityHandlerShouldSentRequest(t *testing.T) {
 		t.Run(test.name, func(te *testing.T) {
 			chainSupervisor, newMethods := createChainSupervisor()
 			go chainSupervisor.Start()
-			for _, event := range test.evens(newMethods) {
-				publishEventWithHead(chainSupervisor, event)
-			}
-			time.Sleep(10 * time.Millisecond)
+			publishEventsWithHeads(te, chainSupervisor, test.evens(newMethods)...)
 
 			req, _ := protocol.NewUpstreamJsonRpcRequestWithSpecMethod(specs.EthGetBlockByNumber, []any{test.param, false}, spec)
 			response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`{"number": "0x15"}`), protocol.JsonRpc)
@@ -347,10 +343,13 @@ func TestEthGetBlockByNumberIntegrityHandlerNumberTag(t *testing.T) {
 
 	chainSupervisor, newMethods := createChainSupervisor()
 	go chainSupervisor.Start()
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(5), newMethods))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("23", protocol.Available, protocol.NewBlockWithHeight(108), newMethods))
-	publishEventWithHead(chainSupervisor, test_utils.CreateEvent("25", protocol.Available, protocol.NewBlockWithHeight(150), newMethods))
-	time.Sleep(10 * time.Millisecond)
+	publishEventsWithHeads(
+		t,
+		chainSupervisor,
+		test_utils.CreateEvent("22", protocol.Available, protocol.NewBlockWithHeight(5), newMethods),
+		test_utils.CreateEvent("23", protocol.Available, protocol.NewBlockWithHeight(108), newMethods),
+		test_utils.CreateEvent("25", protocol.Available, protocol.NewBlockWithHeight(150), newMethods),
+	)
 
 	req, _ := protocol.NewUpstreamJsonRpcRequestWithSpecMethod(specs.EthBlockNumber, []any{"0x1555", false}, spec)
 	response := protocol.NewSimpleHttpUpstreamResponse("22", []byte(`{"number": "0x1555"}`), protocol.JsonRpc)
@@ -371,19 +370,37 @@ func createChainSupervisor() (upstreams.ChainSupervisor, methods.Methods) {
 	return chainSupervisor, methodsMock
 }
 
-func publishEventWithHead(chainSupervisor upstreams.ChainSupervisor, event protocol.UpstreamEvent) {
-	chainSupervisor.PublishUpstreamEvent(event)
+// publishEventsWithHeads publishes every state event followed by the head it carries, and
+// returns once the chain supervisor has handled all of them.
+//
+// The supervisor handles events in the order they are published, so the last one is the
+// signal: when its head has become the chain's head, everything before it is handled too.
+// That is why the last event must carry a head above all the others.
+func publishEventsWithHeads(t *testing.T, chainSupervisor upstreams.ChainSupervisor, events ...protocol.UpstreamEvent) {
+	t.Helper()
+	require.NotEmpty(t, events)
 
-	stateEvent, ok := event.EventType.(*protocol.StateUpstreamEvent)
-	if !ok || stateEvent.State == nil || stateEvent.State.HeadData.IsEmptyByHeight() {
-		return
+	var lastHead uint64
+	for index, event := range events {
+		stateEvent, ok := event.EventType.(*protocol.StateUpstreamEvent)
+		require.True(t, ok, "only state events are supported")
+		head := stateEvent.State.HeadData.Height
+		if index == len(events)-1 {
+			require.Greater(t, head, lastHead, "the last event must carry the highest head")
+		}
+		lastHead = max(lastHead, head)
+
+		chainSupervisor.PublishUpstreamEvent(event)
+		chainSupervisor.PublishUpstreamEvent(protocol.UpstreamEvent{
+			Id: event.Id,
+			EventType: &protocol.HeadUpstreamEvent{
+				Status: stateEvent.State.Status,
+				Head:   stateEvent.State.HeadData,
+			},
+		})
 	}
 
-	chainSupervisor.PublishUpstreamEvent(protocol.UpstreamEvent{
-		Id: event.Id,
-		EventType: &protocol.HeadUpstreamEvent{
-			Status: stateEvent.State.Status,
-			Head:   stateEvent.State.HeadData,
-		},
-	})
+	require.Eventually(t, func() bool {
+		return chainSupervisor.GetChainState().HeadData.Head.Height == lastHead
+	}, 5*time.Second, time.Millisecond, "the chain supervisor did not handle the published events")
 }

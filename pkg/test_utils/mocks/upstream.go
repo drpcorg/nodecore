@@ -6,11 +6,11 @@ import (
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -93,10 +93,10 @@ func (u *UpstreamSupervisorMock) ApplyUpstreams(confs []*config.Upstream) upstre
 	return args.Get(0).(upstreams.UpstreamsDiff)
 }
 
-func (u *UpstreamSupervisorMock) GetExecutor() failsafe.Executor[*protocol.ResponseHolderWrapper] {
+func (u *UpstreamSupervisorMock) GetExecutor() *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper] {
 	args := u.Called()
 
-	return args.Get(0).(failsafe.Executor[*protocol.ResponseHolderWrapper])
+	return args.Get(0).(*resilience.PolicyExecutor[*protocol.ResponseHolderWrapper])
 }
 
 func (u *UpstreamSupervisorMock) StartUpstreams() {

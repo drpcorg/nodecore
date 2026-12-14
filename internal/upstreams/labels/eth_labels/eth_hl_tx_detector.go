@@ -15,6 +15,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/labels"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 )
@@ -118,6 +119,13 @@ func (e *EthHLTxLabelsDetector) DetectLabels(ctx context.Context) map[string]str
 	}
 }
 
+// Reset starts the count of calls over, so the next call scans. The detected labels of an
+// upstream that returns are gone from its state, and without this they would come back
+// only with the next scan, up to four calls later.
+func (e *EthHLTxLabelsDetector) Reset() {
+	e.detectCount.Store(0)
+}
+
 func NewEthHLTxLabelsDetector(
 	upstreamId string,
 	chain chains.Chain,
@@ -173,7 +181,8 @@ func (e *EthHLTxLabelsDetector) blockHasNativeTx(ctx context.Context, blockHex, 
 	}
 
 	var receipts []struct {
-		From string `json:"from"`
+		From              string `json:"from"`
+		CumulativeGasUsed string `json:"cumulativeGasUsed"`
 	}
 	if err := sonic.Unmarshal(resp.ResponseResult(), &receipts); err != nil {
 		log.Error().Err(err).Msgf("unable to parse a HL tx status response of upstream '%s'", e.upstreamId)
@@ -181,11 +190,18 @@ func (e *EthHLTxLabelsDetector) blockHasNativeTx(ctx context.Context, blockHex, 
 	}
 
 	for _, r := range receipts {
-		if r.From == nativeTxFrom {
+		// 0x2222… is only the HYPE sender; any system tx sits at the block start and uses no gas
+		if r.From == nativeTxFrom || isZeroQuantity(r.CumulativeGasUsed) {
 			return true
 		}
 	}
 	return false
 }
 
+func isZeroQuantity(hex string) bool {
+	digits := strings.TrimPrefix(hex, "0x")
+	return digits != "" && strings.Trim(digits, "0") == ""
+}
+
 var _ labels.LabelsDetector = (*EthHLTxLabelsDetector)(nil)
+var _ utils.Resetter = (*EthHLTxLabelsDetector)(nil)

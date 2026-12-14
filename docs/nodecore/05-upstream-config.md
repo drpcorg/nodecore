@@ -44,6 +44,12 @@ upstream-config:
         maximum-value: false
         not-null: false
       poll-interval: 45s
+      head-throttle:
+        enabled: true
+        speed-factor: 10
+        min-heads-per-second: 10
+        budget: 2000
+        check-period: 10s
     polygon:
       poll-interval: 30s
   score-policy-config:
@@ -160,6 +166,7 @@ This mode is the right choice when upstreams are self-hosted or unmetered, when 
 | `disable-methods-detection` | `true` (off) | `false` (on) |
 | `validate-syncing` | `false` (off) | `true` (on) |
 | `validate-lag` | `false` (off) | `true` (on) |
+| `chain-defaults.<chain>.head-throttle.enabled` | `false` (off) | `true` (on) |
 | `validate-peers` | `false` (off) | `true` (on) |
 | `validate-call-limit` | `false` (off) | `true` (on) |
 | `integrity.enabled` | as configured (default `false`) | forced to `false` |
@@ -167,6 +174,28 @@ This mode is the right choice when upstreams are self-hosted or unmetered, when 
 | `disable-erigon-bug-validation` | `true` (off) | `false` (on) |
 | `compatible-clients.enabled` | `false` (off) | `true` (on) |
 | `chain-defaults.<chain>.dispatch.*` | `false` (off) | `true` (on) |
+
+## Admission of an upstream
+
+An upstream becomes visible to routing, and to anything that reads the state nodecore publishes for its upstreams, when it is **admitted**. That happens once its settings are found valid: at startup, and again every time it comes back after being removed for a fatal settings error (for example a wrong chain id). Both go the same way, in every mode.
+
+### The admission round
+
+Before an upstream is admitted, nodecore runs the checks that are enabled for it once and publishes the upstream with their results:
+
+- **What the round checks.** Health validation, label detection and method detection, each only when it is enabled for the upstream. They run once, concurrently. Each check bounds its own requests with `internal-timeout`; the round has no deadline of its own and is not retried.
+- **What is published.** The first published state already carries the health verdict, the detected labels and the method set without the methods the node does not serve.
+- **A check that fails does not hold the upstream back.** A failed health check publishes the upstream as `Unavailable`, a label detector that fails adds nothing or the value its failure maps to (the archive detector, for example, reports `archive=false` when its probe fails), and method detection without an answer leaves the full method set. The periodic checks correct this later.
+- **What is not part of the round.** The head, the finalized and safe blocks, the capabilities and the lower bounds. Their tracking starts when the upstream is admitted, so it is first published without a head.
+- **Disabled checks are skipped.** With none of the three enabled the upstream is admitted at once, with status `Available`, every method of the chain's spec and only the labels from the config. In `default` mode label and method detection are off unless enabled, so the round is at most a health check there, and on the chains whose health validators are off by default (EVM among them) it has nothing to do.
+
+The periodic checks start at admission and repeat the round's requests once. Normally their answers equal what is already published. A check that fails on that pass can change it until its next run: a method detector that does not answer no longer removes the methods it removed in the round, and a failed archive probe reports `archive=false`.
+
+### A returning upstream starts from scratch
+
+An upstream that was removed and later passes validation again does not keep the state it was removed with. Before its admission round the published state goes back to the initial one: the labels from the config only, no lower bounds, no finalized or safe block, no capabilities, no banned methods, the full method set. The checks that never accept a lower value (the lower bounds, the finalized and safe block) start over as well, so a node that was re-synced or replaced behind the same URL is tracked from its real values. The round then fills the state again with the results of the checks that are enabled, exactly as at startup; the lower bounds follow after their usual detection delay.
+
+Not everything nodecore knows about the node's software is forgotten. For example, whether an EVM node serves `eth_capabilities` is asked again only once an hour, so after a node is replaced its lower bounds can be found the slower way for up to that long.
 
 ## compatible-clients
 
@@ -361,6 +390,8 @@ To eliminate these issues, nodecore implements a pure hedging strategy with clea
    - `delay` - How long to wait after sending the initial request before launching hedged requests. Can't be less than 50ms. **_Default_**: `1s`
    - `max` - Maximum number of additional parallel hedged requests to launch once the delay has elapsed. **_Default_**: `2`
 
+A `NativeCall` request of the [gRPC server](12-grpc-server.md#config-overrides) can switch the retry and the hedge off for itself.
+
 ## chain-defaults
 
 ```yaml
@@ -425,6 +456,7 @@ The `chain-defaults` section defines per-chain baseline settings. `<chain>.optio
   * `broadcast` - Enables fan-out broadcast for method specs with `dispatch: broadcast` (for example transaction propagation). In `default` mode this falls back to `false`; in `strict` mode it falls back to `true`.
   * `maximum-value` - Enables fan-out maximum-value aggregation for method specs with `dispatch: maximum-value` (for example nonce-like reads). In `default` mode this falls back to `false`; in `strict` mode it falls back to `true`.
   * `not-null` - Enables sequential retry for method specs with `dispatch: not-null`. In `default` mode this falls back to `false` to avoid extra upstream requests; in `strict` mode it falls back to `true`. See [Method specs](https://github.com/drpcorg/public/blob/main/docs/method-specs.md#settings) for dispatch semantics
+  * A gRPC `NativeCall` request can switch each of the three policies on or off for itself, see [Config overrides](12-grpc-server.md#config-overrides)
 * `<chain>.poll-interval` - How often nodecore polls upstreams of that chain for new head / finality information
   * Example: `ethereum.poll-interval: 45s` means all Ethereum upstreams are polled every 45 seconds unless overridden. The **_default_** is `1m` in `mode: default`, and the chain's expected block time in `mode: strict`
 * `<chain>.label-balancing` - Per-chain override of the global [label-balancing](#label-balancing) block. When set it fully replaces the global block for this chain
@@ -435,6 +467,17 @@ The `chain-defaults` section defines per-chain baseline settings. `<chain>.optio
   * See [Subscriptions](13-subscriptions.md) for how local synthesis and aggregation work
 * `<chain>.balancing-strategy` - Per-chain override of the global [`balancing-strategy`](#balancing-strategy). Selects how a normal request (one not already handled by a more specific path such as sticky-send, quorum, dispatch, or [label-balancing](#label-balancing)) picks an upstream: `rating` orders candidates by their [score-policy](#score-policy-config) rating, `base` uses plain round-robin. When unset, the chain inherits the global value
 * `<chain>.validate-lag` - When enabled, derives each upstream's availability from how far its head trails the chain head. An `Available` upstream that lags behind the best observed head by more than the chain's `settings.lags.syncing` threshold (a chain-metadata value from the embedded `chains.yaml`, overridable via [`NODECORE_EXTRA_CHAINS_PATH`](#extending-the-chain-registry-at-startup)) is marked `Syncing`, which deprioritizes it during routing until it catches up; when the lag drops back within the threshold the upstream's probe-reported status is restored. If a chain has no positive `settings.lags.syncing` threshold (i.e. `0` or unset), the check is disabled for that chain and no upstream is ever downgraded by lag. Unlike `validate-syncing`, which asks each node about its own sync state, this compares heads *across* upstreams of the chain, so it catches nodes that report healthy but silently fall behind. Mode-dependent default: `false` in `default` mode, `true` in `strict` mode
+* `<chain>.head-throttle` - Limits how fast one upstream may feed new heads into nodecore. A node that is catching up on old blocks pushes heads far faster than the chain produces them - hundreds per second on a chain that makes a block every few seconds - and its syncing probe does not always report it. Without a limit every one of those heads is processed. The throttle applies to heads that are pushed by the node: a `websocket` head connector, or a `grpc` one in `head-mode: subscribe`. A polled head delivers at most one head per poll and is never throttled.
+  * How it works: nodecore counts the heads the upstream delivers in every `check-period`. The allowed speed is `speed-factor` times the chain's expected block rate (from `expected-block-time` in [chains.yaml](https://github.com/drpcorg/public/blob/main/chains.yaml)), but never less than `min-heads-per-second`. The heads a period allows at that speed are free; each head above them is taken from the upstream's `budget` as it arrives, and a period under the allowed number refills the budget. The head that finds the budget empty switches the throttle on at once: nodecore then passes on the newest head once a second and skips the heads in between. The first `check-period` that ends with the upstream back within the limit switches the throttle off. Heads are counted, not heights, so a single head far ahead of the previous one - a WebSocket that comes back after an outage - is not mistaken for a flood
+  * `enabled` - Turns the throttle on or off for the chain. Mode-dependent default: `false` in `default` mode, `true` in `strict` mode
+  * `speed-factor` - How many times faster than the chain's expected block rate an upstream may deliver heads. Default: `10`. Must be at least `1`
+  * `min-heads-per-second` - The lowest limit an upstream can get, whatever `expected-block-time` says. Default: `10`. With the defaults every chain with a block time of one second or longer is limited to 10 heads per second, so an out-of-date `expected-block-time` cannot make nodecore throttle a healthy upstream of such a chain
+  * `budget` - How many heads above the allowed speed an upstream may deliver before it is throttled. It lets short bursts through untouched: a node that was down and delivers the blocks it missed, a reconnect that jumps ahead, a real burst of blocks on the chain. Default: `2000`
+  * `check-period` - The period the heads are counted over: its allowance is `check-period` times the allowed speed, and at its end the budget is refilled and the throttle may switch off. Default: `10s`. Must be at least `1s`
+  * While an EVM upstream is throttled its head has gaps, so the head liveness check (`disable-liveness-subscription-validation`), when it is on, withdraws its WebSocket capability: the upstream stops serving subscriptions until five minutes after it has caught up. Regular requests are not affected
+  * Observability: a log line when the throttle switches on and another when it switches off, and the `nodecore_upstream_head_throttled` and `nodecore_upstream_heads_skipped_total` [metrics](08-prometheus-metrics.md)
+
+  > **⚠️ Change these values very carefully.** The defaults are chosen so that a healthy upstream is never throttled, even on chains whose `expected-block-time` is out of date or that produce blocks in bursts. Lowering `speed-factor`, `min-heads-per-second` or `budget` can make nodecore skip heads of a healthy upstream, and on EVM chains that also takes its WebSocket capability away, so subscriptions stop being served from it. Raising them weakens the protection against a node that replays history. The usual reason to touch them is a single chain that reached the limit while healthy - change the values for that chain only.
 
 > **⚠️ Note**: Chain names in this section must match the identifiers defined in [chains.yaml](https://github.com/drpcorg/public/blob/main/chains.yaml)
 
@@ -594,6 +637,15 @@ How groups are traversed:
 The per-upstream `group-labels` field (see [Fields](#fields)) assigns an upstream to one or
 more groups. Labels not present in `order` route the upstream to the default group.
 
+A request that carries a [routing header](02-server-config.md#routing-headers)
+(`X-Nodecore-Group-Label` or `X-Nodecore-Upstream-Id`, when `server.routing-headers` is on) is
+not routed by label-balancing: the client named what it wants, so the group order,
+`pass-on-error` and `include-default` are skipped for that request and the chain's
+[`balancing-strategy`](#balancing-strategy) orders the upstreams the header admits.
+
+A gRPC `NativeCall` request can switch label-balancing off for itself, see
+[Config overrides](12-grpc-server.md#config-overrides).
+
 ## balancing-strategy
 
 ```yaml
@@ -617,6 +669,9 @@ not already handled by a more specific routing path (sticky-send, quorum, dispat
 It is configured as a **global default** under `upstream-config.balancing-strategy` (applies to
 every chain) and can be **overridden per chain** under `chain-defaults.<chain>.balancing-strategy`.
 Resolution order is per-chain override → global default → `rating`.
+
+A gRPC `NativeCall` request can name the strategy for itself, see
+[Config overrides](12-grpc-server.md#config-overrides).
 
 ## upstreams
 
@@ -667,7 +722,7 @@ Supported connector types:
 - `tendermint` - the Tendermint/CometBFT consensus RPC (port `26657` by convention) used by every Cosmos SDK chain. This is the one connector that speaks **two wire shapes at once**: CometBFT serves the same method set as JSON-RPC on `POST /` and as URI calls on `GET /<method>?<args>`, so a client may reach `status` either as `{"method":"status"}` or as `GET /status` and nodecore forwards the request in whichever shape it arrived.
 - `websocket` - WebSocket-based JSON-RPC. Required for subscriptions and certain streaming requests (e.g. `eth_subscribe`). Also valid on a Cosmos SDK chain with an EVM module, where it carries the EVM subscriptions. On Celestia it is the DA node's websocket: `header.Subscribe` and `blob.Subscribe` in the go-jsonrpc channel dialect the node speaks (`xrpc.ch.val` events, `xrpc.cancel` to cancel, `xrpc.ch.close` when a channel ends), and as `head-connector` it drives the head through `header.Subscribe` instead of polling `header.LocalHead`
 - `rest` - REST endpoints. Used by chains whose canonical API is REST-shaped (e.g. Algorand, TRON, Aptos, Cosmos SDK chains, and the Ethereum/Gnosis Beacon Chain). TRON additionally exposes an Ethereum-compatible `json-rpc` surface; you can configure either or both connectors on a TRON upstream — `rest` reaches `/wallet/*` (full node) and `/walletsolidity/*` (confirmed mirror), `json-rpc` reaches `/jsonrpc`, and the same node's gRPC API is reachable through `grpc` (`protocol.Wallet`) plus `grpc-additional` (`protocol.WalletSolidity`). Aptos upstreams use `rest` exclusively, serving the fullnode `/v1/*` API. On Cosmos SDK chains `rest` is the LCD / gRPC-gateway API (port `1317` by convention, `/cosmos/*`, `/cosmwasm/*`, `/ibc/*`)
-- `grpc` - native gRPC endpoints (declared by spec on a per-chain basis; currently Sui's `sui.rpc.v2`, the Cosmos SDK gRPC API - the `cosmos.*`, `ibc.*` and `cosmwasm.*` query services, port `9090` by convention - and java-tron's `protocol.Wallet` on TRON). The URL scheme selects transport security: `grpc://host:port` is plaintext, anything else (`grpcs://`, `https://`) is TLS with the system roots or the connector's `ca`. `headers` are sent as per-call gRPC metadata; `response-header-deny` filters response *metadata* (the reserved `grpc-*` family and `content-type` are always stripped). One long-lived HTTP/2 connection per connector with client keepalives; unary calls are capped at 60s (a caller's own tighter deadline always wins and propagates to the node as `grpc-timeout`), server streams live as long as the client's call. For gRPC-native chains this can be the upstream's **only** connector — it then drives head, health, chain validation, labels and lower bounds. On a cosmos upstream that mixes `grpc` with `tendermint`/`rest`, the probe connector follows the upstream `mode`: `default` prefers the simpler connector for probes, `strict` prefers gRPC — which drops the tendermint-only peers probe and trades the free `earliest_block_height` bound for a binary search. Unary and server-streaming methods are supported; the head can be driven by a head subscription or by polling (`head-mode`). Client-facing gRPC traffic enters through the [gRPC chain ingress](14-grpc-ingress.md)
+- `grpc` - native gRPC endpoints (declared by spec on a per-chain basis; currently Sui's `sui.rpc.v2`, the Cosmos SDK gRPC API - the `cosmos.*`, `ibc.*` and `cosmwasm.*` query services, port `9090` by convention - and java-tron's `protocol.Wallet` on TRON). The URL scheme selects transport security: `grpc://host:port` is plaintext, anything else (`grpcs://`, `https://`) is TLS with the system roots or the connector's `ca`. `headers` are sent as per-call gRPC metadata; `response-header-deny` filters response *metadata* (the reserved `grpc-*` family and `content-type` are always stripped). One long-lived HTTP/2 connection per connector with client keepalives; unary calls are capped at 60s (a caller's own tighter deadline always wins and propagates to the node as `grpc-timeout`), server streams live as long as the client's call. A single received message (a unary reply or one stream frame) is capped by [`settings.grpc.max-response-size`](#connector-settings), `512MB` by default. For gRPC-native chains this can be the upstream's **only** connector — it then drives head, health, chain validation, labels and lower bounds. On a cosmos upstream that mixes `grpc` with `tendermint`/`rest`, the probe connector follows the upstream `mode`: `default` prefers the simpler connector for probes, `strict` prefers gRPC — which drops the tendermint-only peers probe and trades the free `earliest_block_height` bound for a binary search. Unary and server-streaming methods are supported; the head can be driven by a head subscription or by polling (`head-mode`). Client-facing gRPC traffic enters through the [gRPC chain ingress](14-grpc-ingress.md)
 - `rest-indexer` - a **self-contained indexer REST API** running next to the node API (e.g. the TON v3 indexer). This is a plain type: it may be an upstream's only connector (a standalone indexer upstream with its own head/health/bounds) or sit alongside the node-API connector on one upstream; see [TON deployment modes](#ton-deployment-modes)
 - `rest-additional` - REST endpoints that augment a chain whose primary transport is something else (e.g. Hyperliquid). This is an *additional* connector: it cannot work standalone at all - an upstream cannot consist of only `rest-additional` connectors, at least one plain connector (`json-rpc` / `tendermint` / `rest` / `grpc` / `websocket` / `rest-indexer`) must also be configured
 - `grpc-additional` - a **second gRPC endpoint of the same upstream**, the gRPC twin of `rest-additional`. java-tron is the case: `protocol.Wallet` is served on the full-node gRPC port (`50051`) and `protocol.WalletSolidity` (confirmed data only) on the solidity port (`50061`), with no URL path to tell them apart, so each port is its own connector - `grpc` for the full node, `grpc-additional` for the solidity port. Same URL-scheme/TLS/`ca`/`headers` handling as `grpc`. An *additional* connector: an upstream cannot consist of only `grpc-additional` connectors, and it is never the head or probe connector
@@ -678,7 +733,7 @@ Every connector must be of a type the chain's method spec declares. A connector 
 
 #### connector settings
 
-Each connector may carry a `settings` block of per-transport tuning. Settings are grouped by the transport they apply to, so that knobs for different connector kinds can be added without them colliding; today the only group is `http`. A group may only be set on a connector that actually uses that transport - `http` settings on a `websocket` or `grpc` connector are rejected at config load rather than silently ignored.
+Each connector may carry a `settings` block of per-transport tuning. Settings are grouped by the transport they apply to, so that knobs for different connector kinds can be added without them colliding; today the groups are `http` and `grpc`. A group may only be set on a connector that actually uses that transport - `http` settings on a `websocket` or `grpc` connector, or `grpc` settings on anything but a `grpc`/`grpc-additional` connector, are rejected at config load rather than silently ignored.
 
 `http` applies to the connectors backed by an HTTP client: `json-rpc`, `tendermint`, `rest`, `rest-indexer` and `rest-additional`.
 
@@ -695,6 +750,22 @@ upstreams:
           http:
             # no client-side budget; the caller's deadline ends the exchange
             response-timeout: 0s
+```
+
+`grpc` applies to the `grpc` and `grpc-additional` connectors.
+
+  * `max-response-size` - The largest single message the connector accepts from the node: a unary reply, or one frame of a server stream. A larger message fails the call with `RESOURCE_EXHAUSTED`. The default lifts grpc-go's own 4MB cap, which large responses easily exceed. The same size format as [`max-request-size`](02-server-config.md#request-limits): a positive integer followed by `KB` or `MB`, binary units. At most `2047MB`: nodecore's own gRPC servers can't send a larger message on to the client. **_Default_**: `512MB`
+
+```yaml
+upstreams:
+  - id: sui-node
+    chain: sui
+    connectors:
+      - type: grpc
+        url: grpc://sui-node:9000
+        settings:
+          grpc:
+            max-response-size: 1024MB
 ```
 
 Every upstream must also track its head (latest block / finalization state). The connector used for head tracking is selected as follows:
@@ -799,14 +870,18 @@ When NodeCore detects a `.onion` hostname, it automatically routes the connectio
 - `rate-limit-budget` - Reference to a shared rate limit budget defined in the top-level `rate-limit` section. See [Rate Limiting](06-rate-limiting.md) for details
 - `rate-limit` - Inline rate limiting configuration specific to this upstream. Cannot be used together with `rate-limit-budget`. See [Rate Limiting](06-rate-limiting.md) for details
 - `rate-limit-auto-tune` - Automatically adjusts the upstream's outgoing rate limit based on observed error rate and utilization. See [Rate Limiting](06-rate-limiting.md#auto-tune-rate-limiting) for the field semantics
-- `failsafe-config` - Upstream-level failsafe configuration. Only the `retry` policy can be specified at this level (hedging and timeouts are configured globally on `upstream-config.failsafe-config`)
+- `failsafe-config` - Upstream-level failsafe configuration. Only the `retry` policy can be specified at this level (hedging and timeouts are configured globally on `upstream-config.failsafe-config`). A `NativeCall` request of the [gRPC server](12-grpc-server.md#config-overrides) can switch this retry off for itself
 - `group-labels` - List of priority-group labels this upstream belongs to, used by [label-balancing](#label-balancing). These are **config-defined** labels, independent of the runtime labels produced by label detectors. An upstream may belong to several groups but is still selected at most once per request
 - `labels` - Map of manual labels published for this upstream. Values are strings; unquoted YAML scalars are accepted and stored as their literal text (`archive: false` is the same as `archive: "false"`). Keys and values must both be non-empty. Manual labels are **seeds**: they are published to the upstream's state at startup - so they are visible to [gRPC](12-grpc-server.md) label selectors and label matchers even when `disable-labels-detection` is `true` - but a runtime label detector that owns the same key overwrites them on its first round. The one exception is `archive: false`, which skips the EVM archive detector entirely so the configured value stands - the match is an exact, case-sensitive comparison against the literal text `false`, so `archive: False` or `archive: "FALSE"` does **not** suppress the detector and silently leaves auto-detection running. This is distinct from `group-labels`, which is config-only input to [label-balancing](#label-balancing) and is never published to upstream state; manual labels take no part in label-balancing
 
   > **Automatic `secure-signed` label**: when [gRPC response signing](12-grpc-server.md) is configured - `server.grpc-auth.enabled` is `true` **and** `provider-private-key-path` is set - every upstream is given `secure-signed: "true"` at startup, so gRPC clients can select signing-capable providers with a label selector. An explicitly configured `secure-signed` label always wins, which lets you opt a single upstream out.
   > **Automatic `has_grpc` label**: every upstream configured with a gRPC-family connector (`grpc` or `grpc-additional`) is given `has_grpc: "true"` at startup, so gRPC clients can select upstreams that serve gRPC methods with a label selector. Connector validation guarantees such a connector only exists on a chain whose spec declares it, so the label is never advertised where no gRPC method can be served. An explicitly configured `has_grpc` label always wins. Upstreams without a `grpc` or `grpc-additional` connector don't carry the label at all.
   > **Migration**: `options.archive` is **deprecated but still honoured**. When it is set, nodecore logs a warning at startup and translates it into this `archive` label, so existing configs keep their override; an explicit `labels.archive` always wins. Prefer `labels: {archive: false}` in new configs. Two limits worth knowing: only the **upstream-level** `options.archive` is translated - `chain-defaults.<chain>.options.archive` has never had any effect (it was parsed but never merged into the upstream's options) - and `labels` itself is per-upstream only, with no chain-defaults equivalent, so a `chain-defaults.<chain>.labels` key is silently ignored
-- `lower-bounds` - Map of manual lower bounds for this upstream: bound type → block number. The allowed keys are `slot`, `state`, `receipts`, `tx`, `block`, `logs`, `trace`, `proof`, `epoch` and `blob`. Each value must be `>= 1`. Nodecore publishes every configured type at startup, and the configured value always overrides detection. A configured bound is static: it does not drift with the chain head. Types are never derived from each other.
+- `lower-bounds` - Map of manual lower bounds for this upstream: bound type → bound. The allowed keys are `slot`, `state`, `receipts`, `tx`, `block`, `logs`, `trace`, `proof`, `epoch` and `blob`. A bound takes one of two forms:
+  - **Fixed**: a plain number such as `state: 1`, or `{type: fixed, value: 1}`. The value must be `>= 1`. It never moves, and routing predicts exactly this value. Nodecore re-publishes it every 10 seconds with a fresh timestamp, so consumers that extrapolate bounds see a flat line.
+  - **Head-relative**: `{type: head, value: -N}`, where `N` must be positive. The bound is `head - N`, or `head slot - N` for `slot`. It is clamped to `1` and never moves backwards. Nodecore publishes it every 10 seconds once the upstream's head is known, and routing extrapolates it between publishes like a detected bound. Until the head is known, nothing is published and the type is treated as unavailable. Use it for nodes that keep a fixed window, such as reth `--minimal` (`block: {type: head, value: -10064}`).
+
+  `type` is case-insensitive. The configured value always overrides detection, and types are never derived from each other. Like detected bounds, configured ones are first published after the initial detection delay, 15 seconds by default. dshackle-convert carries over both forms of `manual-lower-bounds`.
 
   A lower-bound detector stops running only when all of its types are configured. The EVM block detector owns `block` and `logs`, and the EVM state detector owns `state` and `trace`. If a detector keeps running, nodecore discards its output for the configured types. `disable-lower-bounds-detection` affects only unconfigured types, so a configured bound is published even when detection is disabled. This field is per-upstream only and is unrelated to the chain-level `lower-bounds` in the chain specs.
 

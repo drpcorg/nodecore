@@ -50,6 +50,24 @@ func (l *LabelsEventProcessor) Running() bool {
 	return l.lifecycle.Running()
 }
 
+// Reset makes the labels processor's detectors forget what they remember about the node.
+func (l *LabelsEventProcessor) Reset() {
+	if resetter, ok := l.labelsProcessor.(utils.Resetter); ok {
+		resetter.Reset()
+	}
+}
+
+// CheckOnce detects the labels once and returns one event per label.
+func (l *LabelsEventProcessor) CheckOnce(ctx context.Context) []protocol.AbstractUpstreamStateEvent {
+	detected := l.labelsProcessor.DetectOnce(ctx)
+
+	events := make([]protocol.AbstractUpstreamStateEvent, 0, len(detected))
+	for _, label := range detected {
+		events = append(events, &protocol.LabelsUpstreamStateEvent{Labels: label})
+	}
+	return events
+}
+
 func (l *LabelsEventProcessor) SetEmitter(emitter Emitter) {
 	l.emitter = emitter
 }
@@ -75,3 +93,5 @@ func NewLabelsEventProcessor(
 }
 
 var _ UpstreamStateEventProcessor = (*LabelsEventProcessor)(nil)
+var _ AdmissionCheck = (*LabelsEventProcessor)(nil)
+var _ utils.Resetter = (*LabelsEventProcessor)(nil)

@@ -22,7 +22,7 @@ import (
 func TestObserverConnectorSuccessfulResponse(t *testing.T) {
 	tracker := dimensions.NewGenericDimensionTracker()
 	hooks := []protocol.ResponseReceivedHook{dimensions.NewDimensionHook(tracker)}
-	executor := resilience.CreateUpstreamExecutor()
+	executor := resilience.NewUpstreamPolicyExecutor(&config.FailsafeConfig{})
 	connectorMock := mocks.NewConnectorMock()
 	observerConnector := connectors.NewObserverConnector(chains.ARBITRUM, "id", connectorMock, hooks, executor)
 
@@ -49,9 +49,9 @@ func TestObserverConnectorSuccessfulResponse(t *testing.T) {
 func TestObserverConnectorRetryRequest(t *testing.T) {
 	tracker := dimensions.NewGenericDimensionTracker()
 	hooks := []protocol.ResponseReceivedHook{dimensions.NewDimensionHook(tracker)}
-	executor := resilience.CreateUpstreamExecutor(
-		resilience.CreateUpstreamRetryPolicy(&config.RetryConfig{Attempts: 3, Delay: 10 * time.Millisecond}),
-	)
+	executor := resilience.NewUpstreamPolicyExecutor(&config.FailsafeConfig{
+		RetryConfig: &config.RetryConfig{Attempts: 3, Delay: 10 * time.Millisecond},
+	})
 	connectorMock := mocks.NewConnectorMock()
 	observerConnector := connectors.NewObserverConnector(chains.ARBITRUM, "id", connectorMock, hooks, executor)
 
@@ -78,6 +78,40 @@ func TestObserverConnectorRetryRequest(t *testing.T) {
 	assert.Equal(t, 0.5, dims.GetErrorRate())
 	assert.Equal(t, uint64(1), dims.GetSuccessfulRetries())
 	assert.True(t, dims.GetValueAtQuantile(0.9) > 0)
+}
+
+func TestObserverConnectorSkipUpstreamRetrySendsOnce(t *testing.T) {
+	tracker := dimensions.NewGenericDimensionTracker()
+	hooks := []protocol.ResponseReceivedHook{dimensions.NewDimensionHook(tracker)}
+	executor := resilience.NewUpstreamPolicyExecutor(&config.FailsafeConfig{
+		RetryConfig: &config.RetryConfig{Attempts: 3, Delay: 10 * time.Millisecond},
+	})
+	connectorMock := mocks.NewConnectorMock()
+	observerConnector := connectors.NewObserverConnector(chains.ARBITRUM, "id", connectorMock, hooks, executor)
+
+	body := protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: "eth_call", Params: nil}
+	request := protocol.NewUpstreamJsonRpcRequest("223", body, false, "")
+	request.RequestObserver().WithRequestKind(protocol.InternalUnary)
+	request.RequestOptions().SetConfigOverrides(protocol.ConfigOverrides{SkipUpstreamRetry: true})
+	failure := protocol.NewReplyError("1", protocol.ServerError(), protocol.JsonRpc, protocol.PartialFailure)
+	connectorMock.
+		On("SendRequest", mock.Anything, mock.MatchedBy(test_utils.UpstreamJsonRpcRequestMatcher(request))).
+		Return(failure).Once()
+	// what a retry would get; with the retry switched off nobody asks for it
+	connectorMock.
+		On("SendRequest", mock.Anything, mock.MatchedBy(test_utils.UpstreamJsonRpcRequestMatcher(request))).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte("res"), protocol.JsonRpc)).Maybe()
+
+	result := observerConnector.SendRequest(context.Background(), request)
+	time.Sleep(10 * time.Millisecond)
+	dims := tracker.GetUpstreamDimensions(chains.ARBITRUM, "id", "eth_call")
+
+	connectorMock.AssertNumberOfCalls(t, "SendRequest", 1)
+
+	assert.Equal(t, failure, result)
+	assert.Equal(t, uint64(1), dims.GetTotalRequests())
+	assert.Equal(t, uint64(1), dims.GetTotalErrors())
+	assert.Equal(t, uint64(0), dims.GetSuccessfulRetries())
 }
 
 func TestObserverConnectorTypeTheSameAsDelegate(t *testing.T) {
@@ -135,7 +169,7 @@ func TestObserverConnectorRetryableNonRetryableErrors(t *testing.T) {
 		t.Run(test.name, func(te *testing.T) {
 			tracker := dimensions.NewGenericDimensionTracker()
 			hooks := []protocol.ResponseReceivedHook{dimensions.NewDimensionHook(tracker)}
-			executor := resilience.CreateUpstreamExecutor()
+			executor := resilience.NewUpstreamPolicyExecutor(&config.FailsafeConfig{})
 			connectorMock := mocks.NewConnectorMock()
 			observerConnector := connectors.NewObserverConnector(chains.ARBITRUM, "id", connectorMock, hooks, executor)
 

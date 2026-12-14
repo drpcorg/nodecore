@@ -174,8 +174,8 @@ func TestUpstreamProcessorAggregatorSerializesConcurrentStartStop(t *testing.T) 
 		events <- event
 	})
 
-	// the supervisor (Resume/PartialStop) and the upstream state loop (pause on syncing)
-	// drive the same processor from different goroutines
+	// the upstream's state loop and the teardown of its Stop can drive the same processor
+	// from different goroutines
 	const iterations = 3000
 	var wg sync.WaitGroup
 	wg.Add(2)

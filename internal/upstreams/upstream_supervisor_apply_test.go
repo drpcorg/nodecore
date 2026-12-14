@@ -11,11 +11,10 @@ import (
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/drpcorg/nodecore/internal/config"
 	"github.com/drpcorg/nodecore/internal/protocol"
+	"github.com/drpcorg/nodecore/internal/resilience"
 	"github.com/drpcorg/nodecore/internal/upstreams/methods"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
-	"github.com/drpcorg/nodecore/pkg/utils"
-	"github.com/failsafe-go/failsafe-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,7 +66,7 @@ func newApplyFixtureWithoutEventProcessing(t *testing.T) *applyFixture {
 	return f
 }
 
-func (f *applyFixture) Create(_ context.Context, conf *config.Upstream, _ failsafe.Executor[protocol.ResponseHolder], index int) (Upstream, error) {
+func (f *applyFixture) Create(_ context.Context, conf *config.Upstream, _ *resilience.PolicyExecutor[protocol.ResponseHolder], index int) (Upstream, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.created[conf.Id]++
@@ -77,11 +76,14 @@ func (f *applyFixture) Create(_ context.Context, conf *config.Upstream, _ failsa
 	upstreamMethods, err := methods.NewUpstreamMethods("eth", conf.Methods, nil)
 	require.NoError(f.t, err)
 	indexHex := fmt.Sprintf("%05x", index)
-	state := utils.NewAtomic[protocol.UpstreamState]()
-	state.Store(protocol.DefaultUpstreamState(upstreamMethods, mapset.NewThreadUnsafeSet[protocol.Cap](), indexHex, nil, nil))
-	stateChan := make(chan protocol.AbstractUpstreamStateEvent, 100)
-	up := NewGenericUpstreamWithParams(conf.Id, chains.GetChain(conf.ChainName).Chain, nil, conf, indexHex, state, nil, &stateChan, nil, false)
-	f.emitters[conf.Id] = func(event protocol.AbstractUpstreamStateEvent) { stateChan <- event }
+	up := NewGenericUpstreamWithParams(GenericUpstreamParams{
+		Id:     conf.Id,
+		Chain:  chains.GetChain(conf.ChainName).Chain,
+		Config: conf,
+		Index:  indexHex,
+		State:  protocol.DefaultUpstreamState(upstreamMethods, mapset.NewThreadUnsafeSet[protocol.Cap](), indexHex, nil, nil),
+	})
+	f.emitters[conf.Id] = up.Emit
 	return up, nil
 }
 

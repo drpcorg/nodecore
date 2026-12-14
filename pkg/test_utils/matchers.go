@@ -7,7 +7,7 @@ import (
 )
 
 var opts = []cmp.Option{
-	cmp.AllowUnexported(protocol.UpstreamJsonRpcRequest{}),
+	cmp.AllowUnexported(protocol.UpstreamJsonRpcRequest{}, protocol.RequestOptions{}),
 	// requestKey is a derived cache key, now computed lazily (see RequestHash),
 	// so it's empty until first access; requestKeyOnce holds a sync.Once that
 	// go-cmp can't traverse. Both are ignored - identity is already covered by

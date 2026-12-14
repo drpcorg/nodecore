@@ -208,12 +208,17 @@ func (e *GenericExecutionFlow) createStrategy(ctx context.Context, request proto
 		}
 		return NewSpecificOrderUpstreamStrategy(drpcIds, chainSupervisor).WithAdditionalMatchers(additionalMatchers).WithOrder(order)
 	}
-	if cfg := e.appConfig.UpstreamConfig.LabelBalancingFor(e.chain.String()); cfg != nil {
-		return NewLabelGroupStrategy(e.chain, request.Method(), cfg, chainSupervisor, e.upstreamSupervisor, e.registry).
+	// a client that named a group or upstreams itself, or switched label-balancing
+	// off for its request, is not walked through the label-balancing groups: the
+	// balancing strategy orders what it admitted
+	overrides := request.RequestOptions().ConfigOverrides()
+	labelBalancingCfg := e.appConfig.UpstreamConfig.LabelBalancingFor(e.chain.String())
+	if labelBalancingCfg != nil && !overrides.SkipLabelBalancing && !hasClientRoutingSelector(request.Selectors()) {
+		return NewLabelGroupStrategy(e.chain, request.Method(), labelBalancingCfg, chainSupervisor, e.upstreamSupervisor, e.registry).
 			WithAdditionalMatchers(additionalMatchers).
 			WithOrder(order)
 	}
-	switch e.appConfig.UpstreamConfig.BalancingStrategyFor(e.chain.String()) {
+	switch e.balancingStrategy(overrides) {
 	case config.BaseBalancingStrategy:
 		return NewGenericStrategyWithOptions(chainSupervisor, additionalMatchers, order)
 	default: // rating
@@ -333,6 +338,7 @@ func (e *GenericExecutionFlow) processRequest(ctx context.Context, upstreamStrat
 
 func (e *GenericExecutionFlow) createRequestProcessor(request protocol.RequestHolder) RequestProcessor {
 	reqObserver := request.RequestObserver()
+	overrides := request.RequestOptions().ConfigOverrides()
 	var requestProcessor RequestProcessor
 
 	if request.IsSubscribe() {
@@ -351,14 +357,14 @@ func (e *GenericExecutionFlow) createRequestProcessor(request protocol.RequestHo
 		requestProcessor = NewStickyRequestProcessor(e.chain, e.upstreamSupervisor)
 		reqObserver.WithRequestKind(protocol.Unary)
 	} else if request.SpecMethod().DispatchPolicy() != specs.DispatchDefault {
-		if e.dispatchEnabled(request.SpecMethod().DispatchPolicy()) {
+		if e.dispatchEnabled(overrides, request.SpecMethod().DispatchPolicy()) {
 			if request.SpecMethod().DispatchPolicy() == specs.DispatchNotNull {
-				requestProcessor = NewCacheRequestProcessor(e.chain, e.cacheProcessor, NewNotNullRequestProcessor(e.upstreamSupervisor))
+				requestProcessor = e.withCache(overrides, NewNotNullRequestProcessor(e.upstreamSupervisor))
 			} else {
 				requestProcessor = NewFanoutRequestProcessor(e.upstreamSupervisor, request.SpecMethod().DispatchPolicy())
 			}
 		} else {
-			requestProcessor = NewCacheRequestProcessor(e.chain, e.cacheProcessor, NewUnaryRequestProcessor(e.chain, e.upstreamSupervisor))
+			requestProcessor = e.withCache(overrides, NewUnaryRequestProcessor(e.chain, e.upstreamSupervisor))
 		}
 		reqObserver.WithRequestKind(protocol.Unary)
 	} else if shouldEnforceIntegrity(request.SpecMethod(), e.appConfig.UpstreamConfig.IntegrityConfig) {
@@ -369,16 +375,37 @@ func (e *GenericExecutionFlow) createRequestProcessor(request protocol.RequestHo
 		)
 		reqObserver.WithRequestKind(protocol.Unary)
 	} else {
-		requestProcessor = NewCacheRequestProcessor(e.chain, e.cacheProcessor, NewUnaryRequestProcessor(e.chain, e.upstreamSupervisor))
+		requestProcessor = e.withCache(overrides, NewUnaryRequestProcessor(e.chain, e.upstreamSupervisor))
 		reqObserver.WithRequestKind(protocol.Unary)
 	}
 
 	return requestProcessor
 }
 
-func (e *GenericExecutionFlow) dispatchEnabled(policy specs.DispatchPolicy) bool {
+// withCache puts the response cache in front of a processor, unless the
+// request keeps the cache out.
+func (e *GenericExecutionFlow) withCache(overrides protocol.ConfigOverrides, delegate RequestProcessor) RequestProcessor {
+	if overrides.SkipCache {
+		return delegate
+	}
+	return NewCacheRequestProcessor(e.chain, e.cacheProcessor, delegate)
+}
+
+// balancingStrategy is the request's own choice when it made one, otherwise
+// the strategy configured for the chain.
+func (e *GenericExecutionFlow) balancingStrategy(overrides protocol.ConfigOverrides) config.BalancingStrategy {
+	if overrides.BalancingStrategy != "" {
+		return overrides.BalancingStrategy
+	}
+	return e.appConfig.UpstreamConfig.BalancingStrategyFor(e.chain.String())
+}
+
+func (e *GenericExecutionFlow) dispatchEnabled(overrides protocol.ConfigOverrides, policy specs.DispatchPolicy) bool {
 	if e == nil || e.appConfig == nil || e.appConfig.UpstreamConfig == nil {
 		return false
+	}
+	if forced := overrides.Dispatch(policy); forced != nil {
+		return *forced
 	}
 	dispatchOptions := e.appConfig.UpstreamConfig.GetDispatchOptions(e.chain.String())
 	switch policy {

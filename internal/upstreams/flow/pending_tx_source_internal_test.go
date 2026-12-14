@@ -18,7 +18,6 @@ import (
 	"github.com/drpcorg/nodecore/pkg/test_utils"
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
 	"github.com/drpcorg/nodecore/pkg/test_utils/specs_utils"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -390,20 +389,14 @@ func pendingDrpcUpstream(id string, wsCh chan protocol.SubResponse, opId string,
 	jsonConn := mocks.NewConnectorMock() // json-rpc connector
 	jsonConn.On("SendRequest", mock.Anything, mock.Anything).Return(txResult)
 
-	upState := utils.NewAtomic[protocol.UpstreamState]()
-	upState.Store(protocol.DefaultUpstreamState(pendingMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "idx", nil, nil))
-	return upstreams.NewGenericUpstreamWithParams(
-		id,
-		chains.ARBITRUM,
-		[]connectors.ApiConnector{wsConn, jsonConn},
-		pendingTestUpConfig(),
-		"idx",
-		upState,
-		nil,
-		nil,
-		nil,
-		false,
-	)
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         id,
+		Chain:      chains.ARBITRUM,
+		Connectors: []connectors.ApiConnector{wsConn, jsonConn},
+		Config:     pendingTestUpConfig(),
+		Index:      "idx",
+		State:      protocol.DefaultUpstreamState(pendingMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "idx", nil, nil),
+	})
 }
 
 // A drpc client gets the shared pending hash, enriched into a full tx object. The
@@ -504,20 +497,14 @@ func TestDrpcPendingTxSourceEnrichesConcurrently(t *testing.T) {
 		}).
 		Return(protocol.NewSimpleHttpUpstreamResponse("1", txJSON, protocol.JsonRpc))
 
-	upState := utils.NewAtomic[protocol.UpstreamState]()
-	upState.Store(protocol.DefaultUpstreamState(pendingMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "idx", nil, nil))
-	up1 := upstreams.NewGenericUpstreamWithParams(
-		"up1",
-		chains.ARBITRUM,
-		[]connectors.ApiConnector{wsConn, jsonConn},
-		pendingTestUpConfig(),
-		"idx",
-		upState,
-		nil,
-		nil,
-		nil,
-		false,
-	)
+	up1 := upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         "up1",
+		Chain:      chains.ARBITRUM,
+		Connectors: []connectors.ApiConnector{wsConn, jsonConn},
+		Config:     pendingTestUpConfig(),
+		Index:      "idx",
+		State:      protocol.DefaultUpstreamState(pendingMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "idx", nil, nil),
+	})
 
 	upSup := mocks.NewUpstreamSupervisorMock()
 	upSup.On("GetChainSupervisor", chains.ARBITRUM).Return(chSup)

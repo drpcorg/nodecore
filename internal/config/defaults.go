@@ -117,6 +117,9 @@ func (s *ServerConfig) setDefaults() {
 		s.GrpcAuthConfig = &GrpcAuthConfig{}
 	}
 	s.GrpcAuthConfig.setDefaults()
+	if s.Limits == nil {
+		s.Limits = &LimitsConfig{}
+	}
 }
 
 func (g *GrpcAuthConfig) setDefaults() {
@@ -342,6 +345,7 @@ func (u *Upstream) setDefaults(defaults *ChainDefaults, upstreamMode UpstreamMod
 	if u.HeadMode == "" {
 		u.HeadMode = HeadModeSubscribe
 	}
+	u.HeadThrottle = resolveHeadThrottle(defaults, upstreamMode)
 	if u.RateLimitAutoTune != nil {
 		u.RateLimitAutoTune.setDefaults()
 	}

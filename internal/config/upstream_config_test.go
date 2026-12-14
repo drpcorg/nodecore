@@ -83,6 +83,7 @@ func TestSetDefaultPollInterval(t *testing.T) {
 		},
 		HeadConnector:  specs.JsonRpcConnector.String(),
 		HeadMode:       config.HeadModeSubscribe,
+		HeadThrottle:   headThrottleOff(),
 		PollInterval:   1 * time.Minute,
 		ChainName:      "ethereum",
 		FailsafeConfig: &config.FailsafeConfig{},
@@ -131,6 +132,7 @@ func TestSetDefaultJsonRpcHeadConnector(t *testing.T) {
 		Id:            "eth-upstream",
 		HeadConnector: specs.JsonRpcConnector.String(),
 		HeadMode:      config.HeadModeSubscribe,
+		HeadThrottle:  headThrottleOff(),
 		PollInterval:  1 * time.Minute,
 		ChainName:     "tron",
 		Methods: &config.MethodsConfig{
@@ -182,6 +184,7 @@ func TestSetDefaultRestHeadConnector(t *testing.T) {
 		Id:            "eth-upstream",
 		HeadConnector: specs.RestConnector.String(),
 		HeadMode:      config.HeadModeSubscribe,
+		HeadThrottle:  headThrottleOff(),
 		PollInterval:  1 * time.Minute,
 		ChainName:     "injective",
 		Methods: &config.MethodsConfig{
@@ -476,6 +479,7 @@ func TestSetChainsDefault(t *testing.T) {
 					},
 					HeadConnector:  specs.JsonRpcConnector.String(),
 					HeadMode:       config.HeadModeSubscribe,
+					HeadThrottle:   headThrottleOff(),
 					PollInterval:   10 * time.Minute,
 					ChainName:      "ethereum",
 					FailsafeConfig: &config.FailsafeConfig{},
@@ -814,8 +818,56 @@ func TestConnectorSettingsHttpOnWebsocketConnectorThenError(t *testing.T) {
 	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: http settings are not applicable to the 'websocket' connector")
 }
 
+func TestConnectorSettingsGrpcMaxResponseSizeDefaultsTo512MB(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/head-mode-poll.yaml")
+	appConfig, err := config.NewAppConfig()
+	require.NoError(t, err)
+
+	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
+	assert.Nil(t, connector.Settings)
+	assert.Equal(t, config.DefaultGrpcMaxResponseBytes, connector.GrpcMaxResponseBytes())
+	assert.Equal(t, 512<<20, config.DefaultGrpcMaxResponseBytes)
+}
+
+func TestConnectorSettingsGrpcMaxResponseSizeParsed(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-grpc-max-response-size.yaml")
+	appConfig, err := config.NewAppConfig()
+	require.NoError(t, err)
+
+	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
+	require.NotNil(t, connector.Settings)
+	require.NotNil(t, connector.Settings.Grpc)
+	assert.Equal(t, "64MB", connector.Settings.Grpc.MaxResponseSize)
+	assert.Equal(t, 64<<20, connector.GrpcMaxResponseBytes())
+}
+
+func TestConnectorSettingsInvalidGrpcMaxResponseSizeThenError(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-invalid-grpc-max-response-size.yaml")
+	_, err := config.NewAppConfig()
+	assert.ErrorContains(t, err, "error during upstream 'sui-upstream' validation, cause: grpc max-response-size: size must be in KB or MB")
+}
+
+// grpc settings on a connector that is not a grpc client would be silently ignored, so the
+// config is rejected instead.
+func TestConnectorSettingsGrpcOnHttpConnectorThenError(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-grpc-on-http.yaml")
+	_, err := config.NewAppConfig()
+	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: grpc settings are not applicable to the 'json-rpc' connector")
+}
+
 func TestConnectorNotDeclaredBySpecThenError(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-not-in-spec.yaml")
 	_, err := config.NewAppConfig()
 	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: connector 'grpc' is not supported by the 'eth' method spec of chain 'ethereum'")
+}
+
+// headThrottleOff is what an upstream gets in default mode when its chain sets no head-throttle.
+func headThrottleOff() *config.HeadThrottleConfig {
+	return &config.HeadThrottleConfig{
+		Enabled:           new(false),
+		SpeedFactor:       10,
+		MinHeadsPerSecond: 10,
+		Budget:            new(int64(2000)),
+		CheckPeriod:       10 * time.Second,
+	}
 }

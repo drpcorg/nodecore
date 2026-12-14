@@ -12,6 +12,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -65,6 +66,11 @@ func (b *BitcoinLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]pro
 	b.lastBound.Store(bound)
 
 	return bitcoinBounds(bound), nil
+}
+
+// Reset forgets the bound kept for the case a later request fails.
+func (b *BitcoinLowerBoundDetector) Reset() {
+	b.lastBound.Store(0)
 }
 
 func (b *BitcoinLowerBoundDetector) SupportedTypes() []protocol.LowerBoundType {
@@ -134,3 +140,4 @@ type bitcoinBlockchainInfo struct {
 }
 
 var _ lower_bounds.LowerBoundDetector = (*BitcoinLowerBoundDetector)(nil)
+var _ utils.Resetter = (*BitcoinLowerBoundDetector)(nil)

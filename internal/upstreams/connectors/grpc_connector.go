@@ -38,6 +38,9 @@ type GrpcConnector struct {
 	conn           *grpc.ClientConn
 	connectorType  specs.ApiConnectorType
 	requestTimeout time.Duration
+	// maxResponseBytes caps one received message (a unary reply or one stream
+	// frame); settings.grpc.max-response-size, see DefaultGrpcMaxResponseBytes.
+	maxResponseBytes int
 	// additionalMetadata holds the connector config headers, sent as
 	// per-call metadata; keys are lowercase per gRPC metadata convention.
 	additionalMetadata     map[string]string
@@ -73,10 +76,6 @@ const (
 	// It propagates to the node as grpc-timeout, so the upstream can abort
 	// server-side work early.
 	grpcRequestTimeout = 60 * time.Second
-	// grpcMaxRecvMsgSize lifts grpc-go's 4MB default receive cap: a proxy must
-	// not impose a lower response-size ceiling than the node itself allows
-	// (large checkpoints/objects easily exceed 4MB).
-	grpcMaxRecvMsgSize = 32 << 20
 	// grpcStreamBufferSize absorbs short consumer hiccups; the send is blocking
 	// beyond it (see Subscribe).
 	grpcStreamBufferSize = 16
@@ -156,6 +155,7 @@ func NewGrpcConnectorWithClientConn(conn *grpc.ClientConn, connectorConfig *conf
 		conn:                   conn,
 		connectorType:          connectorType,
 		requestTimeout:         grpcRequestTimeout,
+		maxResponseBytes:       connectorConfig.GrpcMaxResponseBytes(),
 		additionalMetadata:     lowercaseKeys(connectorConfig.Headers),
 		deniedResponseMetadata: buildDeniedGrpcResponseMetadata(connectorConfig.ResponseHeaderDeny),
 	}
@@ -178,7 +178,7 @@ func (g *GrpcConnector) SendRequest(ctx context.Context, request protocol.Reques
 	var headerMD, trailerMD metadata.MD
 	err = g.conn.Invoke(ctx, request.Method(), &rawGrpcMessage{data: body}, &respMsg,
 		grpc.ForceCodec(rawGrpcCodec{}),
-		grpc.MaxCallRecvMsgSize(grpcMaxRecvMsgSize),
+		grpc.MaxCallRecvMsgSize(g.maxResponseBytes),
 		grpc.Header(&headerMD),
 		grpc.Trailer(&trailerMD),
 	)
@@ -234,7 +234,7 @@ func (g *GrpcConnector) Subscribe(ctx context.Context, request protocol.RequestH
 	streamCtx := g.outgoingMetadataContext(ctx, request)
 	stream, err := g.conn.NewStream(streamCtx, &grpc.StreamDesc{ServerStreams: true}, request.Method(),
 		grpc.ForceCodec(rawGrpcCodec{}),
-		grpc.MaxCallRecvMsgSize(grpcMaxRecvMsgSize),
+		grpc.MaxCallRecvMsgSize(g.maxResponseBytes),
 	)
 	if err != nil {
 		return nil, g.streamOpenError(ctx, err)

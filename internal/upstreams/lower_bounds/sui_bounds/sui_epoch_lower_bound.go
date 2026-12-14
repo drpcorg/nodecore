@@ -10,6 +10,7 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
+	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/drpcorg/public/pkg/sui"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -114,3 +115,4 @@ func (s *SuiEpochLowerBoundDetector) probe(ctx context.Context, epoch int64) (bo
 }
 
 var _ lower_bounds.LowerBoundDetector = (*SuiEpochLowerBoundDetector)(nil)
+var _ utils.Resetter = (*SuiEpochLowerBoundDetector)(nil)

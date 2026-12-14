@@ -188,3 +188,28 @@ func TestHeadLivenessTracker(t *testing.T) {
 		assert.True(t, tr.observe(last+1), "recovers immediately, no cooldown from a timeout")
 	})
 }
+
+// A throttled head (blocks.ThrottledHead) passes on only the newest head once a second, so the
+// stream this tracker sees has forward gaps while the node replays history. That is meant to
+// cost the websocket capability: a replaying node must not serve subscriptions. This test
+// pins that coupling.
+func TestHeadLivenessTrackerThrottledStreamIsNotLive(t *testing.T) {
+	tr, clk := newTracker()
+	last := driveLiveByCount(tr, 100)
+
+	// what a throttled head publishes: one head a second, each 500 blocks ahead
+	for i := 1; i <= 5; i++ {
+		clk.advance(time.Second)
+		last += 500
+		assert.False(t, tr.observe(last))
+	}
+
+	// the node caught up and the heads are consecutive again, but the cooldown still holds
+	clk.advance(12 * time.Second)
+	assert.False(t, tr.observe(last+1))
+	clk.advance(12 * time.Second)
+	assert.False(t, tr.observe(last+2))
+
+	clk.advance(cooldown)
+	assert.True(t, tr.observe(last+3))
+}

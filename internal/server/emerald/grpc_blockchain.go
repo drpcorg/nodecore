@@ -1,6 +1,7 @@
 package emerald
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -59,6 +60,32 @@ func (s *GrpcBlockchainService) SubscribeChainStatus(request *dshackle.Subscribe
 	return SubscribeChainStatus(s.appCtx.UpstreamSupervisor, stream)
 }
 
+func (s *GrpcBlockchainService) SubscribeUpstreamStatus(request *dshackle.SubscribeUpstreamStatusRequest, stream dshackle.Blockchain_SubscribeUpstreamStatusServer) error {
+	if err := s.sessionAuth.requireSession(stream.Context()); err != nil {
+		return err
+	}
+	if request == nil {
+		return status.Error(codes.Internal, "request is nil")
+	}
+	if s.appCtx == nil || s.appCtx.UpstreamSupervisor == nil {
+		return status.Error(codes.Unavailable, "upstream supervisor is not configured")
+	}
+
+	minInterval := time.Duration(request.GetMinIntervalMs()) * time.Millisecond
+	return SubscribeUpstreamStatus(s.appCtx.UpstreamSupervisor, stream, minInterval)
+}
+
+func (s *GrpcBlockchainService) Describe(ctx context.Context, _ *dshackle.DescribeRequest) (*dshackle.DescribeResponse, error) {
+	if err := s.sessionAuth.requireSession(ctx); err != nil {
+		return nil, err
+	}
+	if s.appCtx == nil || s.appCtx.UpstreamSupervisor == nil {
+		return nil, status.Error(codes.Unavailable, "upstream supervisor is not configured")
+	}
+
+	return DescribeChains(s.appCtx.UpstreamSupervisor), nil
+}
+
 func (s *GrpcBlockchainService) NativeCall(request *dshackle.NativeCallRequest, stream dshackle.Blockchain_NativeCallServer) error {
 	if err := s.sessionAuth.requireSession(stream.Context()); err != nil {
 		return err
@@ -100,6 +127,7 @@ func (s *GrpcBlockchainService) NativeCall(request *dshackle.NativeCallRequest, 
 		s.appCtx.QuorumRegistry,
 		s.appCtx.SubEngineRegistry,
 	)
+
 	executionFlow.AddHooks(
 		flow.NewMethodBanHook(s.appCtx.UpstreamSupervisor),
 		dimensions.NewDimensionHook(s.appCtx.DimensionTracker),
@@ -258,6 +286,7 @@ func (s *GrpcBlockchainService) buildNativeCallRequests(
 	requests := make([]protocol.RequestHolder, 0, len(request.GetItems()))
 	items := make(map[string]nativeCallItem, len(request.GetItems()))
 	preResponses := make([]*dshackle.NativeCallReplyItem, 0)
+	overrides := mapConfigOverrides(request.GetConfigOverrides())
 
 	for _, item := range request.GetItems() {
 		adapter := adapterFor(item)
@@ -271,6 +300,7 @@ func (s *GrpcBlockchainService) buildNativeCallRequests(
 			preResponses = append(preResponses, failure)
 			continue
 		}
+		builtRequest.RequestOptions().SetConfigOverrides(overrides)
 		requests = append(requests, builtRequest)
 		items[builtRequest.Id()] = nativeCallItem{adapter: adapter, nonce: item.GetNonce()}
 	}

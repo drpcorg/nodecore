@@ -13,6 +13,13 @@ type Lifecycle interface {
 	Running() bool
 }
 
+// Resetter is implemented by whatever remembers something about the node it works with. Reset
+// forgets all of it, so the next run starts as if the node had never been seen. It is not a
+// restart: it is called while the holder is stopped and starts nothing.
+type Resetter interface {
+	Reset()
+}
+
 // StartFunc opens a run on ctx and returns how to undo it. The teardown covers what the run
 // built outside ctx - a nested processor, connectors, a drain to wait for - and may be nil
 // when cancelling ctx releases everything. On error the lifecycle runs the teardown at once,

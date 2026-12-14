@@ -106,3 +106,24 @@ func TestAptosLowerBoundFallsBackToUnknownOnError(t *testing.T) {
 	assert.Equal(t, protocol.UnknownBound, bounds[0].Type)
 	assert.Equal(t, int64(0), bounds[0].Bound)
 }
+
+func TestAptosLowerBoundResetForgetsTheCachedBounds(t *testing.T) {
+	conn := mocks.NewConnectorMock()
+	body := `{"chain_id":1,"block_height":"860298804","oldest_block_height":"700",` +
+		`"ledger_version":"5965411071","oldest_ledger_version":"4242"}`
+	conn.On("SendRequest", mock.Anything, mock.Anything).
+		Return(protocol.NewHttpUpstreamResponse("1", []byte(body), 200, protocol.Rest)).Once()
+	conn.On("SendRequest", mock.Anything, mock.Anything).
+		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ResponseErrorWithData(1, "boom", nil))).Once()
+
+	d := aptos_bounds.NewAptosLowerBoundDetector("id", chains.GetChain("aptos-mainnet").Chain, time.Second, conn)
+	_, err := d.DetectLowerBound(context.Background())
+	assert.NoError(t, err)
+
+	d.Reset()
+
+	bounds, err := d.DetectLowerBound(context.Background())
+	assert.NoError(t, err)
+	assert.Len(t, bounds, 1)
+	assert.Equal(t, protocol.UnknownBound, bounds[0].Type, "nothing is left to fall back to")
+}
