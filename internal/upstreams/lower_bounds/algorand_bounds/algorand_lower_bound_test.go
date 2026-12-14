@@ -46,7 +46,7 @@ func TestAlgorandLowerBoundDetectorResetForgetsTheBound(t *testing.T) {
 
 	detector := algorand_bounds.NewAlgorandLowerBoundDetector("id", chains.GetChain("algorand-mainnet").Chain, time.Second, connector)
 	detect := func() int64 {
-		bounds, err := detector.DetectLowerBound(context.Background())
+		bounds, err := detector.DetectLowerBound(context.Background(), nil)
 		require.NoError(t, err)
 		require.Len(t, bounds, 1)
 		require.Equal(t, protocol.StateBound, bounds[0].Type)

@@ -65,7 +65,7 @@ func TestNearLowerBoundDetector_EarliestHeightReturnsStateAndBlockBounds(t *test
 
 	detector := near_bounds.NewNearLowerBoundDetector("id", chains.NEAR, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := boundsByType(t, result)
@@ -85,7 +85,7 @@ func TestNearLowerBoundDetector_RetriesTransientErrorThenSucceeds(t *testing.T) 
 
 	detector := near_bounds.NewNearLowerBoundDetector("id", chains.NEAR, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := boundsByType(t, result)
@@ -101,7 +101,7 @@ func TestNearLowerBoundDetector_ErrorReturnsError(t *testing.T) {
 
 	detector := near_bounds.NewNearLowerBoundDetector("id", chains.NEAR, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.Error(t, err)
 	assert.Nil(t, result)
 }
@@ -114,7 +114,7 @@ func TestNearLowerBoundDetector_ZeroEarliestHeightReturnsError(t *testing.T) {
 
 	detector := near_bounds.NewNearLowerBoundDetector("id", chains.NEAR, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.ErrorContains(t, err, "no earliest_block_height")
 	assert.Nil(t, result)
 }
@@ -127,7 +127,7 @@ func TestNearLowerBoundDetector_AbsentEarliestHeightReturnsError(t *testing.T) {
 
 	detector := near_bounds.NewNearLowerBoundDetector("id", chains.NEAR, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.ErrorContains(t, err, "no earliest_block_height")
 	assert.Nil(t, result)
 }

@@ -134,6 +134,16 @@ func (lb *LowerBounds) GetLastBound(boundType protocol.LowerBoundType) (protocol
 	return coeffs.getLastBound(), true
 }
 
+// LastBounds are the last bounds of every type.
+func (lb *LowerBounds) LastBounds() protocol.CurrentLowerBounds {
+	bounds := protocol.CurrentLowerBounds{}
+	lb.lowerBounds.Range(func(boundType protocol.LowerBoundType, coeffs *LowerBoundCoeffs) bool {
+		bounds[boundType] = coeffs.getLastBound()
+		return true
+	})
+	return bounds
+}
+
 func (lb *LowerBounds) GetAllBounds(boundType protocol.LowerBoundType) []protocol.LowerBoundData {
 	coeffs, ok := lb.lowerBounds.Load(boundType)
 	if !ok {

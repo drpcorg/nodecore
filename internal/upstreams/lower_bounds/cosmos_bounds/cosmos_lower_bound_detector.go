@@ -11,7 +11,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const cosmosLowerBoundPeriod = 3 * time.Minute
@@ -47,8 +46,8 @@ func NewCosmosLowerBoundDetector(
 	}
 }
 
-func (c *CosmosLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	return c.LowerBoundSearchCalculator.DetectLowerBound(ctx, c.fetchLatestHeight, c.probe)
+func (c *CosmosLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	return c.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, c.fetchLatestHeight, c.probe)
 }
 
 func (c *CosmosLowerBoundDetector) fetchLatestHeight(ctx context.Context) (int64, error) {
@@ -127,4 +126,3 @@ var prunedHints = []string{
 }
 
 var _ lower_bounds.LowerBoundDetector = (*CosmosLowerBoundDetector)(nil)
-var _ utils.Resetter = (*CosmosLowerBoundDetector)(nil)

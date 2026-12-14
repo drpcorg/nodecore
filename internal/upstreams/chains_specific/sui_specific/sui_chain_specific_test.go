@@ -194,7 +194,7 @@ func TestSuiLowerBoundDetector(t *testing.T) {
 	conn.On("SendRequest", mock.Anything, mock.Anything).Return(serviceInfoResponse(t, fullServiceInfo())).Once()
 
 	detector := sui_bounds.NewSuiLowerBoundDetector("id", chains.GetChain("sui").Chain, time.Second, conn)
-	bounds, err := detector.DetectLowerBound(ctx)
+	bounds, err := detector.DetectLowerBound(ctx, nil)
 	require.NoError(t, err)
 
 	// lowest_available_checkpoint_objects (50000 here) is deliberately ignored:
@@ -217,7 +217,7 @@ func TestSuiLowerBoundDetectorArchiveNodeReportsOne(t *testing.T) {
 	serviceInfo.LowestAvailableCheckpoint = new(uint64(0))
 	conn.On("SendRequest", mock.Anything, mock.Anything).Return(serviceInfoResponse(t, serviceInfo)).Once()
 
-	bounds, err := sui_bounds.NewSuiLowerBoundDetector("id", chains.GetChain("sui").Chain, time.Second, conn).DetectLowerBound(ctx)
+	bounds, err := sui_bounds.NewSuiLowerBoundDetector("id", chains.GetChain("sui").Chain, time.Second, conn).DetectLowerBound(ctx, nil)
 	require.NoError(t, err)
 
 	require.Len(t, bounds, 1)
@@ -232,7 +232,7 @@ func TestSuiLowerBoundDetectorSkipsAbsentBound(t *testing.T) {
 	serviceInfo.LowestAvailableCheckpoint = nil
 	conn.On("SendRequest", mock.Anything, mock.Anything).Return(serviceInfoResponse(t, serviceInfo)).Once()
 
-	bounds, err := sui_bounds.NewSuiLowerBoundDetector("id", chains.GetChain("sui").Chain, time.Second, conn).DetectLowerBound(ctx)
+	bounds, err := sui_bounds.NewSuiLowerBoundDetector("id", chains.GetChain("sui").Chain, time.Second, conn).DetectLowerBound(ctx, nil)
 	require.NoError(t, err)
 
 	assert.Empty(t, bounds)

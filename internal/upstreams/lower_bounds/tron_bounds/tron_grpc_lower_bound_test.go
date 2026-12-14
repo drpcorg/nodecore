@@ -115,7 +115,7 @@ func TestTronGrpcLowerBoundDetector_FansOutOneSearchToAllFourBoundTypes(t *testi
 	connector.On("SendRequest", mock.Anything, mock.MatchedBy(matchTronGrpcBelow(3))).Return(grpcOK(nil)).Maybe()
 
 	detector := tron_bounds.NewTronGrpcLowerBoundDetector("id", chains.TRON, time.Second, connector)
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, result, 4)
@@ -135,7 +135,7 @@ func TestTronGrpcLowerBoundDetector_AllAvailableReturnsOneForAllTypes(t *testing
 	connector.On("SendRequest", mock.Anything, mock.MatchedBy(matchTronGrpcAtLeast(0))).Return(grpcOK(tronGrpcBlock(t, 1))).Maybe()
 
 	detector := tron_bounds.NewTronGrpcLowerBoundDetector("id", chains.TRON, time.Second, connector)
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, result, 4)
@@ -152,7 +152,7 @@ func TestTronGrpcLowerBoundProbeErrorIsNotPruned(t *testing.T) {
 	connector.On("SendRequest", mock.Anything, mock.MatchedBy(matchTronGrpcAtLeast(0))).Return(grpcErr(codes.Unavailable))
 
 	detector := fastTronGrpc(tron_bounds.NewTronGrpcLowerBoundDetector("id", chains.TRON, time.Second, connector))
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 	assert.Error(t, err)
 	assert.Empty(t, bounds)
@@ -163,7 +163,7 @@ func TestTronGrpcLowerBoundDetector_LatestErrorFails(t *testing.T) {
 	connector.On("SendRequest", mock.Anything, mock.MatchedBy(isTronGrpcNowBlock)).Return(grpcErr(codes.Unavailable))
 
 	detector := fastTronGrpc(tron_bounds.NewTronGrpcLowerBoundDetector("id", chains.TRON, time.Second, connector))
-	_, err := detector.DetectLowerBound(context.Background())
+	_, err := detector.DetectLowerBound(context.Background(), nil)
 
 	assert.ErrorContains(t, err, "cannot fetch latest height")
 }
@@ -173,7 +173,7 @@ func TestTronGrpcLowerBoundDetector_LatestEmptyBodyFails(t *testing.T) {
 	connector.On("SendRequest", mock.Anything, mock.MatchedBy(isTronGrpcNowBlock)).Return(grpcOK(nil))
 
 	detector := fastTronGrpc(tron_bounds.NewTronGrpcLowerBoundDetector("id", chains.TRON, time.Second, connector))
-	_, err := detector.DetectLowerBound(context.Background())
+	_, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.Error(t, err)
 }

@@ -25,7 +25,7 @@ type SolanaLowerBoundDetector struct {
 	executor failsafe.Executor[solanaLowerBound]
 }
 
-func (s *SolanaLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (s *SolanaLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	result, err := s.executor.WithContext(ctx).GetWithExecution(func(exec failsafe.Execution[solanaLowerBound]) (solanaLowerBound, error) {
 		var zero solanaLowerBound
 		slot, err := s.getFirstAvailableBlock(ctx)

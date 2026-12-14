@@ -27,7 +27,7 @@ func TestStarknetLowerBoundDetector_SupportedTypesAndPeriod(t *testing.T) {
 func TestStarknetLowerBoundDetector_AlwaysPublishesBoundOne(t *testing.T) {
 	detector := starknet_bounds.NewStarknetLowerBoundDetector("id")
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := make(map[protocol.LowerBoundType]int64, len(result))

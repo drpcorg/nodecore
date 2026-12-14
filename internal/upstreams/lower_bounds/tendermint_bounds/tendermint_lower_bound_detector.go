@@ -35,7 +35,7 @@ func NewTendermintLowerBoundDetector(
 	}
 }
 
-func (t *TendermintLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (t *TendermintLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	ctx, cancel := context.WithTimeout(ctx, t.internalTimeout)
 	defer cancel()
 

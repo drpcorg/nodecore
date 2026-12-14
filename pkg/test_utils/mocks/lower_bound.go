@@ -17,8 +17,8 @@ func NewLowerBoundDetectorMock() *LowerBoundDetectorMock {
 	return &LowerBoundDetectorMock{}
 }
 
-func (m *LowerBoundDetectorMock) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	args := m.Called(ctx)
+func (m *LowerBoundDetectorMock) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	args := m.Called(ctx, current)
 	var bounds []protocol.LowerBoundData
 	if args.Get(0) != nil {
 		bounds = args.Get(0).([]protocol.LowerBoundData)

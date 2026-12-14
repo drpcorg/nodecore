@@ -214,17 +214,13 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	detector LowerBoundDetector,
 	boundsChan chan protocol.LowerBoundData,
 ) {
-	// a re-testing detector splits its search at the bound in use, a live one included
 	retested := protocol.UnknownBound
-	var split protocol.LowerBoundData
-	var hasSplit bool
-	if retesting, ok := detector.(RetestingDetector); ok && retesting.RetestedType() != protocol.UnknownBound {
+	if retesting, ok := detector.(RetestingDetector); ok {
 		retested = retesting.RetestedType()
-		if split, hasSplit = b.lastBound(retested); hasSplit {
-			retesting.SetCurrentBound(split.Bound)
-		}
 	}
-	bounds, err := detector.DetectLowerBound(ctx)
+	// the detector searches from the bounds in use, a live one included; it keeps none itself
+	current := b.currentBounds()
+	bounds, err := detector.DetectLowerBound(ctx, current)
 	if ctx.Err() != nil {
 		// a cancelled detection has no verdict. Stop does not wait for it, so it can end
 		// after a Reset, and publishing its result would bring back what the reset cleared
@@ -242,12 +238,9 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	}
 
 	for _, data := range bounds {
-		last, ok := b.lastBound(data.Type)
-		if data.Type == retested {
-			// judged against the bound the search split at; a live bound that came later wins below
-			last, ok = split, hasSplit
-		}
-		if !acceptDetected(data, last, ok, data.Type == retested) {
+		// judged against the bound the detector was given; a live bound that came later wins below
+		last, ok := current[data.Type]
+		if !acceptDetected(data, last, ok, retested != protocol.UnknownBound && data.Type == retested) {
 			continue
 		}
 		b.mu.Lock()
@@ -278,10 +271,10 @@ func acceptDetected(data, last protocol.LowerBoundData, hasLast, retested bool) 
 	}
 }
 
-func (b *GenericLowerBoundProcessor) lastBound(boundType protocol.LowerBoundType) (protocol.LowerBoundData, bool) {
+func (b *GenericLowerBoundProcessor) currentBounds() protocol.CurrentLowerBounds {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.lowerBounds.GetLastBound(boundType)
+	return b.lowerBounds.LastBounds()
 }
 
 // publishIfCurrent publishes a detected bound unless a live bound replaced it after it was stored.

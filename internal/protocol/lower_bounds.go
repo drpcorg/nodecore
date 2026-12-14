@@ -82,6 +82,15 @@ type LowerBoundData struct {
 	Kind      LowerBoundKind
 }
 
+// CurrentLowerBounds are the bounds in use when a detection starts, by type. The lower-bound
+// processor holds them and hands them to a detector, so a detector keeps none between cycles.
+type CurrentLowerBounds map[LowerBoundType]LowerBoundData
+
+// Bound is the bound in use of the type, 0 when there is none.
+func (c CurrentLowerBounds) Bound(boundType LowerBoundType) int64 {
+	return c[boundType].Bound
+}
+
 func NewLowerBoundData(bound, timestamp int64, boundType LowerBoundType) LowerBoundData {
 	return LowerBoundData{
 		Bound:     bound,

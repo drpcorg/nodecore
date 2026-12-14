@@ -12,7 +12,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 // polkadotLowerBoundPeriod mirrors dshackle's PolkadotLowerBoundStateDetector.period().
@@ -56,8 +55,8 @@ func NewPolkadotLowerBoundDetector(
 	}
 }
 
-func (p *PolkadotLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	return p.LowerBoundSearchCalculator.DetectLowerBound(ctx, p.fetchLatestHeight, p.probe)
+func (p *PolkadotLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	return p.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, p.fetchLatestHeight, p.probe)
 }
 
 func (p *PolkadotLowerBoundDetector) fetchLatestHeight(ctx context.Context) (int64, error) {
@@ -112,4 +111,3 @@ func hexHeight(height int64) string {
 }
 
 var _ lower_bounds.LowerBoundDetector = (*PolkadotLowerBoundDetector)(nil)
-var _ utils.Resetter = (*PolkadotLowerBoundDetector)(nil)

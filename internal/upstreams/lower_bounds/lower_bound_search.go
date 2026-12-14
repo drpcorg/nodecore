@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/rs/zerolog/log"
@@ -45,9 +43,8 @@ type LowerBoundSearchCalculator struct {
 	retryBaseDelay time.Duration
 	retryMaxDelay  time.Duration
 
-	lastBound atomic.Int64
-	// retest makes the searches split at the bound in use first (SetCurrentBound), so they can also go down
-	retest atomic.Bool
+	// retest makes the searches split at the main type's bound in use first, so they can also go down
+	retest bool
 }
 
 func NewLowerBoundSearchCalculator(
@@ -86,22 +83,38 @@ func NewLowerBoundSearchCalculatorWithOffset(
 	}
 }
 
-// SetCurrentBound gives the search the bound in use, a live one from a failed request included.
-func (c *LowerBoundSearchCalculator) SetCurrentBound(bound int64) {
-	c.lastBound.Store(bound)
-	c.retest.Store(true)
+// Retesting makes the searches re-test the main type's bound in use. Set it at construction.
+func (c *LowerBoundSearchCalculator) Retesting() *LowerBoundSearchCalculator {
+	c.retest = true
+	return c
 }
 
-// CurrentBound is the bound the searches split at first, 0 when they don't re-test.
-func (c *LowerBoundSearchCalculator) CurrentBound() int64 {
-	if !c.retest.Load() {
+// RetestedBound is the bound the searches split at first: the main type's bound in use, a live one
+// included. It is 0 when the calculator doesn't re-test or that type is configured by hand.
+func (c *LowerBoundSearchCalculator) RetestedBound(current protocol.CurrentLowerBounds) int64 {
+	if !c.retest {
 		return 0
 	}
-	return c.lastBound.Load()
+	return current.Bound(c.MainBoundType)
+}
+
+// startBound is where a search that only goes up starts: the main type's bound in use, or the bound
+// of another type this calculator reports when the main one is configured by hand.
+func (c *LowerBoundSearchCalculator) startBound(current protocol.CurrentLowerBounds) int64 {
+	if bound := current.Bound(c.MainBoundType); bound > 0 {
+		return bound
+	}
+	for _, boundType := range c.allSupportedTypes {
+		if bound := current.Bound(boundType); bound > 0 {
+			return bound
+		}
+	}
+	return 0
 }
 
 func (c *LowerBoundSearchCalculator) DetectLowerBound(
 	ctx context.Context,
+	current protocol.CurrentLowerBounds,
 	fetchLatestHeight LowerBoundLatestHeightFetcher,
 	probe LowerBoundProbe,
 ) ([]protocol.LowerBoundData, error) {
@@ -118,31 +131,24 @@ func (c *LowerBoundSearchCalculator) DetectLowerBound(
 		return err == nil && available
 	}
 
-	cached := c.lastBound.Load()
+	start := c.startBound(current)
 
 	var bound int64
 	if c.maxOffset > 0 {
-		bound, err = c.detectWithOffset(cached, latest, hasData)
+		bound, err = c.detectWithOffset(start, latest, hasData)
 	} else {
-		bound, err = c.detectPlain(cached, latest, hasData)
+		bound, err = c.detectPlain(start, c.RetestedBound(current), latest, hasData)
 	}
 	if err != nil {
 		return nil, err
 	}
 	// once the context is cancelled every probe fails, so the search ends on the last block
-	// it confirmed, which is too high: that is not a verdict and must not be remembered
+	// it confirmed, which is too high: that is not a verdict and must not be published
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	c.lastBound.Store(bound)
 
 	return c.lowerBoundResults(bound), nil
-}
-
-// Reset forgets the last found bound, so the next search starts from the beginning of the
-// chain and not from where the previous one ended.
-func (c *LowerBoundSearchCalculator) Reset() {
-	c.lastBound.Store(0)
 }
 
 // ContiguousProbeResult is a probe verdict for DetectContiguousLowerBound. ProbeEmpty means the
@@ -166,15 +172,16 @@ const contiguousInitialStep = 1024
 //
 // Unlike the searches from genesis it never trusts a single old block. A node that keeps early
 // history plus a recent window (reth with pruned receipts) has a gap in between: re-checking the
-// cached bound or bisecting from 0 lands in the early part and reports 1, while the gap stops the
+// bound in use or bisecting from 0 lands in the early part and reports 1, while the gap stops the
 // gallop here. A ProbeEmpty block moves the probe up to maxOffset blocks left; a run of only empty
 // blocks counts as a hit. A probe that keeps failing after retries counts as a miss.
 func (c *LowerBoundSearchCalculator) DetectContiguousLowerBound(
 	ctx context.Context,
+	current protocol.CurrentLowerBounds,
 	fetchLatestHeight LowerBoundLatestHeightFetcher,
 	probe ContiguousLowerBoundProbe,
 ) ([]protocol.LowerBoundData, error) {
-	return c.DetectContiguousLowerBoundWithOffset(ctx, fetchLatestHeight, probe, c.maxOffset)
+	return c.DetectContiguousLowerBoundWithOffset(ctx, current, fetchLatestHeight, probe, c.maxOffset)
 }
 
 // DetectContiguousLowerBoundWithOffset is DetectContiguousLowerBound with the caller's maxOffset
@@ -182,6 +189,7 @@ func (c *LowerBoundSearchCalculator) DetectContiguousLowerBound(
 // plain search in DetectLowerBound, while its contiguous probe returns ProbeEmpty.
 func (c *LowerBoundSearchCalculator) DetectContiguousLowerBoundWithOffset(
 	ctx context.Context,
+	current protocol.CurrentLowerBounds,
 	fetchLatestHeight LowerBoundLatestHeightFetcher,
 	probe ContiguousLowerBoundProbe,
 	maxOffset int,
@@ -215,9 +223,9 @@ func (c *LowerBoundSearchCalculator) DetectContiguousLowerBoundWithOffset(
 	missing := int64(0)
 	// no data right below the bound in use: the gallop stops there, it can't jump over that hole
 	floor := int64(0)
-	if current := c.CurrentBound(); current > 1 && current <= latest {
-		if _, ok := hitNear(current - 1); !ok {
-			floor = current - 1
+	if retested := c.RetestedBound(current); retested > 1 && retested <= latest {
+		if _, ok := hitNear(retested - 1); !ok {
+			floor = retested - 1
 		}
 	}
 	for step := int64(contiguousInitialStep); good > 1; step *= 2 {
@@ -288,29 +296,25 @@ func (c *LowerBoundSearchCalculator) Period() time.Duration {
 	return c.period
 }
 
-func (c *LowerBoundSearchCalculator) initialRange(cached, latest int64) boundRange {
-	left := int64(0)
-	if cached > 0 {
-		left = cached
-	}
-	return boundRange{left: left, right: latest, current: 0}
+func (c *LowerBoundSearchCalculator) initialRange(start, latest int64) boundRange {
+	return boundRange{left: max(0, start), right: latest, current: 0}
 }
 
-func (c *LowerBoundSearchCalculator) detectPlain(cached, latest int64, hasData func(int64) bool) (int64, error) {
-	// No cached-bound shortcut here (dshackle's plain search behaves the same): data availability
-	// is not always contiguous. coreth keeps state only for the last ~32 blocks but persists the
-	// trie of every commit-interval block forever, so a cached bound that landed on such a block
+func (c *LowerBoundSearchCalculator) detectPlain(start, retested, latest int64, hasData func(int64) bool) (int64, error) {
+	// No shortcut that re-confirms the bound in use (dshackle's plain search behaves the same): data
+	// availability is not always contiguous. coreth keeps state only for the last ~32 blocks but persists
+	// the trie of every commit-interval block forever, so a bound that landed on such a block
 	// would be re-confirmed every cycle while the real window drifts thousands of blocks away.
-	// The search still starts from the cached bound (bounds only move up), so steady-state cost
-	// is log2(latest-cached) probes per cycle.
-	state := c.initialRange(cached, latest)
-	if current := c.CurrentBound(); current > 1 && current <= latest {
+	// The search still starts from the bound in use (bounds only move up), so steady-state cost
+	// is log2(latest-start) probes per cycle.
+	state := c.initialRange(start, latest)
+	if retested > 1 && retested <= latest {
 		// re-test: the first split is at the bound in use, not the middle; the block below it picks the side,
 		// so a bound from a failed request is checked and the bound can also go down
-		if hasData(current - 1) {
-			state = boundRange{left: 0, right: current - 2, current: current - 1}
+		if hasData(retested - 1) {
+			state = boundRange{left: 0, right: retested - 2, current: retested - 1}
 		} else {
-			state = boundRange{left: current, right: latest}
+			state = boundRange{left: retested, right: latest}
 		}
 	}
 	for !state.found {
@@ -334,16 +338,16 @@ func (c *LowerBoundSearchCalculator) detectPlain(cached, latest int64, hasData f
 }
 
 // detectWithOffset ports RecursiveLowerBound.recursiveDetectLowerBoundWithOffset: it first
-// re-checks the cached bound, then binary-searches with shiftLeftAndSearch to tolerate sporadic
+// re-checks the bound in use, then binary-searches with shiftLeftAndSearch to tolerate sporadic
 // missing blocks below a probed middle.
-func (c *LowerBoundSearchCalculator) detectWithOffset(cached, latest int64, hasData func(int64) bool) (int64, error) {
-	// First, try to confirm the cached bound to avoid a full re-search.
-	if cached > 0 && hasData(cached) {
-		return cached, nil
+func (c *LowerBoundSearchCalculator) detectWithOffset(start, latest int64, hasData func(int64) bool) (int64, error) {
+	// First, try to confirm the bound in use to avoid a full re-search.
+	if start > 0 && hasData(start) {
+		return start, nil
 	}
 
 	visited := make(map[int64]struct{})
-	state := c.initialRange(cached, latest)
+	state := c.initialRange(start, latest)
 	for !state.found {
 		if state.left > state.right {
 			converged, err := c.converge(state, hasData)
@@ -368,7 +372,7 @@ func (c *LowerBoundSearchCalculator) detectWithOffset(cached, latest int64, hasD
 
 // converge handles the left > right terminal step: it re-probes the best candidate (coercing the
 // genesis floor to 1) and, if that fails on a non-trivial chain where nothing was ever confirmed,
-// reports failure so the processor keeps the previously cached bound instead of a bogus 1.
+// reports failure so the processor keeps the bound in use instead of a bogus 1.
 func (c *LowerBoundSearchCalculator) converge(state boundRange, hasData func(int64) bool) (boundRange, error) {
 	current := state.current
 	if current == 0 {
@@ -467,5 +471,3 @@ func createLowerBoundSearchRetryPolicy[T any](
 
 	return retryPolicy.Build()
 }
-
-var _ utils.Resetter = (*LowerBoundSearchCalculator)(nil)

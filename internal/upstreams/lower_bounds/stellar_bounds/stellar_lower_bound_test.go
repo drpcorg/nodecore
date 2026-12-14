@@ -25,7 +25,7 @@ func TestStellarLowerBoundPublishesOldestLedgerAsStateBound(t *testing.T) {
 				`"ledgerRetentionWindow":120960}`), protocol.JsonRpc))
 
 	d := stellar_bounds.NewStellarLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	bounds, err := d.DetectLowerBound(context.Background())
+	bounds, err := d.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 
 	require.Len(t, bounds, 1)
@@ -43,7 +43,7 @@ func TestStellarLowerBoundErrorsOnMissingOldestLedger(t *testing.T) {
 		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`{"status":"healthy"}`), protocol.JsonRpc))
 
 	d := stellar_bounds.NewStellarLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	_, err := d.DetectLowerBound(context.Background())
+	_, err := d.DetectLowerBound(context.Background(), nil)
 	assert.Error(t, err)
 }
 
@@ -53,7 +53,7 @@ func TestStellarLowerBoundErrorsOnFetchFailure(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ResponseErrorWithData(-32603, "boom", nil)))
 
 	d := stellar_bounds.NewStellarLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	_, err := d.DetectLowerBound(context.Background())
+	_, err := d.DetectLowerBound(context.Background(), nil)
 	assert.Error(t, err)
 }
 
@@ -64,7 +64,7 @@ func TestStellarHorizonLowerBoundPublishesElderLedgerAsStateBound(t *testing.T) 
 			[]byte(`{"history_latest_ledger":63563999,"history_elder_ledger":63563520}`), 200, protocol.Rest))
 
 	d := stellar_bounds.NewStellarHorizonLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	bounds, err := d.DetectLowerBound(context.Background())
+	bounds, err := d.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 
 	require.Len(t, bounds, 1)
@@ -80,7 +80,7 @@ func TestStellarHorizonLowerBoundErrorsOnMissingElderLedger(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponse("1", []byte(`{"history_latest_ledger":63563999}`), 200, protocol.Rest))
 
 	d := stellar_bounds.NewStellarHorizonLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	_, err := d.DetectLowerBound(context.Background())
+	_, err := d.DetectLowerBound(context.Background(), nil)
 	assert.Error(t, err)
 }
 
@@ -90,6 +90,6 @@ func TestStellarHorizonLowerBoundErrorsOnFetchFailure(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ResponseErrorWithData(503, "boom", nil)))
 
 	d := stellar_bounds.NewStellarHorizonLowerBoundDetector("id", chains.GetChain("stellar").Chain, time.Second, conn)
-	_, err := d.DetectLowerBound(context.Background())
+	_, err := d.DetectLowerBound(context.Background(), nil)
 	assert.Error(t, err)
 }

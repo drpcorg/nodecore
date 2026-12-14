@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/drpcorg/public/pkg/sui"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -54,8 +53,8 @@ func NewSuiEpochLowerBoundDetector(
 	}
 }
 
-func (s *SuiEpochLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	return s.LowerBoundSearchCalculator.DetectLowerBound(ctx, s.fetchLatestEpoch, s.probe)
+func (s *SuiEpochLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	return s.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, s.fetchLatestEpoch, s.probe)
 }
 
 // fetchLatestEpoch is the search's upper end. The current epoch is served
@@ -115,4 +114,3 @@ func (s *SuiEpochLowerBoundDetector) probe(ctx context.Context, epoch int64) (bo
 }
 
 var _ lower_bounds.LowerBoundDetector = (*SuiEpochLowerBoundDetector)(nil)
-var _ utils.Resetter = (*SuiEpochLowerBoundDetector)(nil)

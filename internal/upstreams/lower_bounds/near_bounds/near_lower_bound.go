@@ -52,7 +52,7 @@ func NewNearLowerBoundDetector(
 	}
 }
 
-func (n *NearLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (n *NearLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	retryPolicy := retrypolicy.NewBuilder[*nearStatus]().
 		WithMaxAttempts(nearRetryAttempts).
 		WithDelay(nearRetryDelay).

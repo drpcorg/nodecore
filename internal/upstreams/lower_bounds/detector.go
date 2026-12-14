@@ -8,7 +8,8 @@ import (
 )
 
 type LowerBoundDetector interface {
-	DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error)
+	// DetectLowerBound gets the bounds in use; a search starts from them instead of from its own memory.
+	DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error)
 	SupportedTypes() []protocol.LowerBoundType
 	Period() time.Duration
 }
@@ -17,5 +18,4 @@ type LowerBoundDetector interface {
 // answer below it is searched instead of taken. So its results for RetestedType may lower the bound.
 type RetestingDetector interface {
 	RetestedType() protocol.LowerBoundType
-	SetCurrentBound(bound int64)
 }

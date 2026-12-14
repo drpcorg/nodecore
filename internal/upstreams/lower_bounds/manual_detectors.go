@@ -34,7 +34,7 @@ func NewFixedBoundDetector(boundType protocol.LowerBoundType, bound int64) *Fixe
 	return &FixedBoundDetector{boundType: boundType, bound: bound}
 }
 
-func (d *FixedBoundDetector) DetectLowerBound(context.Context) ([]protocol.LowerBoundData, error) {
+func (d *FixedBoundDetector) DetectLowerBound(context.Context, protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	bound := protocol.NewLowerBoundDataNow(d.bound, d.boundType)
 	bound.Kind = protocol.LowerBoundFixed
 	return []protocol.LowerBoundData{bound}, nil
@@ -59,7 +59,7 @@ func NewHeadBoundDetector(boundType protocol.LowerBoundType, offset int64, head 
 	return &HeadBoundDetector{boundType: boundType, offset: offset, head: head}
 }
 
-func (d *HeadBoundDetector) DetectLowerBound(context.Context) ([]protocol.LowerBoundData, error) {
+func (d *HeadBoundDetector) DetectLowerBound(context.Context, protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	block := d.head.GetCurrentBlock()
 	height := block.Height
 	if d.boundType == protocol.SlotBound {
@@ -100,14 +100,9 @@ func (f *typeFilter) RetestedType() protocol.LowerBoundType {
 	return protocol.UnknownBound
 }
 
-func (f *typeFilter) SetCurrentBound(bound int64) {
-	if retesting, ok := f.LowerBoundDetector.(RetestingDetector); ok {
-		retesting.SetCurrentBound(bound)
-	}
-}
-
-func (f *typeFilter) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	bounds, err := f.LowerBoundDetector.DetectLowerBound(ctx)
+func (f *typeFilter) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	// a configured bound is not the detector's own: it must not search from it
+	bounds, err := f.LowerBoundDetector.DetectLowerBound(ctx, lo.PickByKeys(current, f.types))
 	if err != nil {
 		return nil, err
 	}

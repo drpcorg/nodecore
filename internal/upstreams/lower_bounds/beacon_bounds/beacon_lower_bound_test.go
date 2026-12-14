@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds/beacon_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/nodecore/pkg/test_utils/mocks"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -66,7 +65,7 @@ func TestBeaconBlockLowerBoundBinarySearch(t *testing.T) {
 	blockDetector := detectors[0]
 	assert.Equal(t, []protocol.LowerBoundType{protocol.BlockBound}, blockDetector.SupportedTypes())
 
-	bounds, err := blockDetector.DetectLowerBound(context.Background())
+	bounds, err := blockDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
 	assert.Equal(t, protocol.BlockBound, bounds[0].Type)
@@ -122,7 +121,7 @@ func TestBeaconBlobLowerBoundTreatsPreDenebAsMiss(t *testing.T) {
 	blobDetector := detectors[3]
 	assert.Equal(t, []protocol.LowerBoundType{protocol.BlobBound}, blobDetector.SupportedTypes())
 
-	bounds, err := blobDetector.DetectLowerBound(context.Background())
+	bounds, err := blobDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
 	assert.Equal(t, protocol.BlobBound, bounds[0].Type)
@@ -171,7 +170,7 @@ func detectBlobBound(t *testing.T, connector *mocks.ConnectorMock) int64 {
 	detectors := beacon_bounds.NewBeaconChainLowerBoundDetectors(
 		"id", chains.GetChain("eth-beacon-chain").Chain, 5*time.Second, connector,
 	)
-	bounds, err := detectors[3].DetectLowerBound(context.Background())
+	bounds, err := detectors[3].DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
 	assert.Equal(t, protocol.BlobBound, bounds[0].Type)
@@ -227,8 +226,9 @@ func TestBeaconBlobLowerBoundArchive(t *testing.T) {
 	assert.Equal(t, blobDenebFrom, detectBlobBound(t, connector))
 }
 
-// The beacon detectors keep their calculator in a field, so forgetting has to be forwarded.
-func TestBeaconBlockLowerBoundDetectorResetForgetsTheBound(t *testing.T) {
+// The beacon detectors remember nothing: a search confirms the bound it is given, and starts
+// from the beginning when the processor has forgotten its bounds.
+func TestBeaconBlockLowerBoundDetectorSearchesFromTheBoundItIsGiven(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	mockHead(connector)
 	retainedFrom := prunedBelow
@@ -244,21 +244,18 @@ func TestBeaconBlockLowerBoundDetectorResetForgetsTheBound(t *testing.T) {
 	blockDetector := beacon_bounds.NewBeaconChainLowerBoundDetectors(
 		"id", chains.GetChain("eth-beacon-chain").Chain, 5*time.Second, connector,
 	)[0]
-	detect := func() int64 {
-		bounds, err := blockDetector.DetectLowerBound(context.Background())
+	detect := func(current protocol.CurrentLowerBounds) int64 {
+		bounds, err := blockDetector.DetectLowerBound(context.Background(), current)
 		require.NoError(t, err)
 		require.Len(t, bounds, 1)
 		return bounds[0].Bound
 	}
-	require.Equal(t, prunedBelow, detect())
+	require.Equal(t, prunedBelow, detect(nil))
 
 	// the node comes back with older blocks
 	retainedFrom = 10
-	require.Equal(t, prunedBelow, detect(), "the remembered bound is confirmed, not searched again")
+	inUse := protocol.CurrentLowerBounds{protocol.BlockBound: protocol.NewLowerBoundData(prunedBelow, 1, protocol.BlockBound)}
+	require.Equal(t, prunedBelow, detect(inUse), "the bound in use is confirmed, not searched again")
 
-	resetter, ok := blockDetector.(utils.Resetter)
-	require.True(t, ok)
-	resetter.Reset()
-
-	assert.Equal(t, int64(10), detect())
+	assert.Equal(t, int64(10), detect(nil))
 }

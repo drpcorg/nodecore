@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"github.com/rs/zerolog/log"
 )
 
@@ -44,7 +43,7 @@ func NewEvmProofLowerBoundDetector(
 			[]protocol.LowerBoundType{protocol.ProofBound},
 			evmLowerBoundPeriod,
 			0,
-		),
+		).Retesting(),
 		evmRpcClient: evmRpcClient{connector: connector, chain: chain, internalTimeout: internalTimeout},
 	}
 }
@@ -60,15 +59,15 @@ func (e *EvmProofLowerBoundDetector) WithCapabilities(capabilities *EvmCapabilit
 	return e
 }
 
-func (e *EvmProofLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	current := e.CurrentBound()
-	if bound, ok := e.detectFromProofsSyncStatus(ctx); ok && (current <= 1 || bound >= current) {
+func (e *EvmProofLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	retested := e.RetestedBound(current)
+	if bound, ok := e.detectFromProofsSyncStatus(ctx); ok && (retested <= 1 || bound >= retested) {
 		return e.LowerBoundResults(bound), nil
 	}
-	if results, ok := e.detectFromCapabilities(ctx); ok && reportedAtOrAbove(results, protocol.ProofBound, current) {
+	if results, ok := e.detectFromCapabilities(ctx); ok && reportedAtOrAbove(results, protocol.ProofBound, retested) {
 		return results, nil
 	}
-	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, e.fetchLatestHeight, e.hasProof)
+	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, e.fetchLatestHeight, e.hasProof)
 }
 
 // detectFromProofsSyncStatus asks the upstream for the block window its historical proof
@@ -149,4 +148,3 @@ func (e *EvmProofLowerBoundDetector) hasProof(ctx context.Context, height int64)
 }
 
 var _ lower_bounds.LowerBoundDetector = (*EvmProofLowerBoundDetector)(nil)
-var _ utils.Resetter = (*EvmProofLowerBoundDetector)(nil)

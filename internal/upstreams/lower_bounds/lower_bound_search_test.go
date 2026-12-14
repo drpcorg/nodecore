@@ -23,6 +23,19 @@ func plainCalculator() *lower_bounds.LowerBoundSearchCalculator {
 	return fastRetries(lower_bounds.NewLowerBoundSearchCalculator("up-1", protocol.BlockBound, time.Minute))
 }
 
+// inUse is what the processor hands to the next search: the previous results, by type.
+func inUse(results []protocol.LowerBoundData) protocol.CurrentLowerBounds {
+	current := protocol.CurrentLowerBounds{}
+	for _, result := range results {
+		current[result.Type] = result
+	}
+	return current
+}
+
+func blockInUse(bound int64) protocol.CurrentLowerBounds {
+	return inUse([]protocol.LowerBoundData{protocol.NewLowerBoundData(bound, 1, protocol.BlockBound)})
+}
+
 func offsetCalculator(maxOffset int) *lower_bounds.LowerBoundSearchCalculator {
 	return fastRetries(lower_bounds.NewLowerBoundSearchCalculatorWithOffset(
 		"up-1", protocol.BlockBound, []protocol.LowerBoundType{protocol.BlockBound}, time.Minute, maxOffset,
@@ -34,7 +47,7 @@ func TestLowerBoundSearchBinarySearchesEarliestAvailable(t *testing.T) {
 	calls := make([]int64, 0)
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 8, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			calls = append(calls, height)
@@ -57,7 +70,7 @@ func TestLowerBoundSearchIgnoresGenesisWhenHoleFollows(t *testing.T) {
 	calls := make([]int64, 0)
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 10, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			calls = append(calls, height)
@@ -78,7 +91,7 @@ func TestLowerBoundSearchTreatsPersistentErrorAsNoData(t *testing.T) {
 	calculator := plainCalculator()
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 8, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			if height < 4 {
@@ -98,7 +111,7 @@ func TestLowerBoundSearchRetriesTransientErrorThenSucceeds(t *testing.T) {
 	attempts := 0
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 1, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			attempts++
@@ -115,12 +128,12 @@ func TestLowerBoundSearchRetriesTransientErrorThenSucceeds(t *testing.T) {
 }
 
 // Convergence guard: on a non-trivial chain where nothing is ever confirmed, detection fails so
-// the caller keeps the cached bound instead of a bogus 1.
+// the caller keeps the bound in use instead of a bogus 1.
 func TestLowerBoundSearchFailsWhenNothingRetainedOnTallChain(t *testing.T) {
 	calculator := plainCalculator()
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 100, nil },
 		func(_ context.Context, height int64) (bool, error) { return false, nil },
 	)
@@ -134,7 +147,7 @@ func TestLowerBoundSearchReturnsOneOnTinyChain(t *testing.T) {
 
 	// latest is small (<=10), so the convergence guard does not fire and block 1 is reported.
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 1, nil },
 		func(_ context.Context, height int64) (bool, error) { return true, nil },
 	)
@@ -144,10 +157,9 @@ func TestLowerBoundSearchReturnsOneOnTinyChain(t *testing.T) {
 	assert.Equal(t, int64(1), result[0].Bound)
 }
 
-// Plain variant: a previously found bound is confirmed with a single probe (no full re-search).
-// Plain variant: the cached bound is only the left edge of the next search, never confirmed and
+// Plain variant: the bound in use is only the left edge of the next search, never confirmed and
 // returned on its own (see detectPlain). Bounds still only move up.
-func TestLowerBoundSearchPlainReSearchesFromCachedBound(t *testing.T) {
+func TestLowerBoundSearchPlainReSearchesFromBoundInUse(t *testing.T) {
 	calculator := plainCalculator()
 	calls := make([]int64, 0)
 	probe := func(_ context.Context, height int64) (bool, error) {
@@ -155,12 +167,12 @@ func TestLowerBoundSearchPlainReSearchesFromCachedBound(t *testing.T) {
 		return height >= 5, nil
 	}
 
-	first, err := calculator.DetectLowerBound(context.Background(), func(context.Context) (int64, error) { return 8, nil }, probe)
+	first, err := calculator.DetectLowerBound(context.Background(), nil, func(context.Context) (int64, error) { return 8, nil }, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), first[0].Bound)
 
 	callsAfterFirst := len(calls)
-	second, err := calculator.DetectLowerBound(context.Background(), func(context.Context) (int64, error) { return 9, nil }, probe)
+	second, err := calculator.DetectLowerBound(context.Background(), inUse(first), func(context.Context) (int64, error) { return 9, nil }, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), second[0].Bound)
 	// Binary search over [5, 9], not a single confirmation probe of 5.
@@ -168,7 +180,7 @@ func TestLowerBoundSearchPlainReSearchesFromCachedBound(t *testing.T) {
 }
 
 // coreth-like availability: state for the last 32 blocks plus the trie of every 4096th block,
-// persisted forever. Once a search lands on such a block the old cached-confirmation shortcut
+// persisted forever. Once a search lands on such a block the old confirmation shortcut
 // returned it every cycle while the head moved on; the plain search must instead follow the
 // window.
 func TestLowerBoundSearchPlainDoesNotStickToIsolatedCommitRoot(t *testing.T) {
@@ -181,26 +193,28 @@ func TestLowerBoundSearchPlainDoesNotStickToIsolatedCommitRoot(t *testing.T) {
 	fetchLatest := func(context.Context) (int64, error) { return latest, nil }
 
 	// Cycle 1: the first midpoint of [0, 8192] is exactly the commit root 4096, so the bound lands on it.
-	first, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	first, err := calculator.DetectLowerBound(context.Background(), nil, fetchLatest, probe)
 	require.NoError(t, err)
 	require.Equal(t, int64(commitInterval), first[0].Bound)
 
 	// Cycles 2..4: head moves; 4096 still answers, but the bound must follow the window.
+	current := inUse(first)
 	for cycle := 2; cycle <= 4; cycle++ {
 		latest += 200
 		calls := 0
 		counted := func(ctx context.Context, height int64) (bool, error) { calls++; return probe(ctx, height) }
-		result, err := calculator.DetectLowerBound(context.Background(), fetchLatest, counted)
+		result, err := calculator.DetectLowerBound(context.Background(), current, fetchLatest, counted)
 		require.NoError(t, err)
+		current = inUse(result)
 		bound := result[0].Bound
-		assert.Greater(t, calls, 1, "cycle %d must search, not confirm the cached root", cycle)
+		assert.Greater(t, calls, 1, "cycle %d must search, not confirm the root in use", cycle)
 		assert.Equal(t, latest-window, bound, "cycle %d: bound must be the start of the live window", cycle)
 		assert.NotZero(t, bound%commitInterval, "cycle %d: bound must not be an isolated commit root", cycle)
 	}
 }
 
-// Offset variant: a previously found bound is confirmed with a single probe.
-func TestLowerBoundSearchOffsetReusesCachedBound(t *testing.T) {
+// Offset variant: the bound in use is confirmed with a single probe.
+func TestLowerBoundSearchOffsetConfirmsBoundInUse(t *testing.T) {
 	calculator := offsetCalculator(20)
 	calls := make([]int64, 0)
 	probe := func(_ context.Context, height int64) (bool, error) {
@@ -208,15 +222,15 @@ func TestLowerBoundSearchOffsetReusesCachedBound(t *testing.T) {
 		return height >= 5, nil
 	}
 
-	first, err := calculator.DetectLowerBound(context.Background(), func(context.Context) (int64, error) { return 8, nil }, probe)
+	first, err := calculator.DetectLowerBound(context.Background(), nil, func(context.Context) (int64, error) { return 8, nil }, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), first[0].Bound)
 
 	callsAfterFirst := len(calls)
-	second, err := calculator.DetectLowerBound(context.Background(), func(context.Context) (int64, error) { return 9, nil }, probe)
+	second, err := calculator.DetectLowerBound(context.Background(), inUse(first), func(context.Context) (int64, error) { return 9, nil }, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), second[0].Bound)
-	// Second run confirms the cached bound with exactly one probe.
+	// Second run confirms the bound in use with exactly one probe.
 	assert.Equal(t, []int64{5}, calls[callsAfterFirst:])
 }
 
@@ -227,7 +241,7 @@ func TestLowerBoundSearchOffsetToleratesHoleWithinLimit(t *testing.T) {
 	// Data everywhere from 3 up, except a single hole at 6. A plain search probing middle 6
 	// would wrongly move higher; the offset scan finds data at 5 just below it.
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 12, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			if height == 6 {
@@ -249,7 +263,7 @@ func TestLowerBoundSearchOffsetAbandonsHoleBeyondLimit(t *testing.T) {
 	// Genuine bound is 9; blocks below it are missing. With maxOffset=2 the downward scan from a
 	// no-data middle gives up quickly and the search proceeds upward to the real boundary.
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), nil,
 		func(context.Context) (int64, error) { return 12, nil },
 		func(_ context.Context, height int64) (bool, error) { return height >= 9, nil },
 	)
@@ -273,7 +287,7 @@ func TestLowerBoundSearchStopsRetryingOnContextCancellation(t *testing.T) {
 
 	start := time.Now()
 	result, err := calculator.DetectLowerBound(
-		ctx,
+		ctx, nil,
 		func(context.Context) (int64, error) {
 			attempts.Add(1)
 			cancel() // cancel right after the first attempt
@@ -290,40 +304,37 @@ func TestLowerBoundSearchStopsRetryingOnContextCancellation(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 }
 
-// A bound only moves up while the calculator remembers it. A node that comes back with older
-// data is found only after the calculator has forgotten.
-func TestLowerBoundSearchCalculatorResetForgetsTheCachedBound(t *testing.T) {
+// The calculator remembers nothing: a search goes up from the bound it is given, and from the
+// beginning of the chain when it is given none (after the processor's Reset).
+func TestLowerBoundSearchStartsFromTheBoundItIsGiven(t *testing.T) {
 	calculator := plainCalculator()
 	earliest := int64(5)
 	probe := func(_ context.Context, height int64) (bool, error) { return height >= earliest, nil }
 	fetchLatest := func(context.Context) (int64, error) { return 8, nil }
 
-	first, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	first, err := calculator.DetectLowerBound(context.Background(), nil, fetchLatest, probe)
 	require.NoError(t, err)
 	require.Equal(t, int64(5), first[0].Bound)
 
 	earliest = 2
-	remembered, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	given, err := calculator.DetectLowerBound(context.Background(), inUse(first), fetchLatest, probe)
 	require.NoError(t, err)
-	require.Equal(t, int64(5), remembered[0].Bound, "the cached bound is the left edge of the search")
+	require.Equal(t, int64(5), given[0].Bound, "the bound in use is the left edge of the search")
 
-	calculator.Reset()
-
-	forgotten, err := calculator.DetectLowerBound(context.Background(), fetchLatest, probe)
+	forgotten, err := calculator.DetectLowerBound(context.Background(), nil, fetchLatest, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), forgotten[0].Bound)
 }
 
 // A search that is cancelled half-way sees every later probe fail and ends on the last
-// block it confirmed, which is too high. That is not a verdict and must not become the left
-// edge of the next search.
-func TestLowerBoundSearchCancelledSearchIsNotRemembered(t *testing.T) {
+// block it confirmed, which is too high. That is not a verdict: nothing is returned to publish.
+func TestLowerBoundSearchCancelledSearchHasNoVerdict(t *testing.T) {
 	calculator := plainCalculator()
 	fetchLatest := func(context.Context) (int64, error) { return 100, nil }
 	ctx, cancel := context.WithCancel(context.Background())
 
 	probes := 0
-	result, err := calculator.DetectLowerBound(ctx, fetchLatest, func(_ context.Context, height int64) (bool, error) {
+	result, err := calculator.DetectLowerBound(ctx, nil, fetchLatest, func(_ context.Context, height int64) (bool, error) {
 		probes++
 		if probes == 2 {
 			cancel() // the run is stopped after block 50 was confirmed
@@ -332,12 +343,6 @@ func TestLowerBoundSearchCancelledSearchIsNotRemembered(t *testing.T) {
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, result)
-
-	found, err := calculator.DetectLowerBound(context.Background(), fetchLatest, func(_ context.Context, height int64) (bool, error) {
-		return height >= 2, nil
-	})
-	require.NoError(t, err)
-	assert.Equal(t, int64(2), found[0].Bound)
 }
 
 // data at [100, 1000) and (5000, 10000]: a hole in between
@@ -348,12 +353,11 @@ func hasDataAroundHole(height int64) bool {
 // A request failed at 3000, so the bound in use is 3001. Splitting there finds no data at 3000 and
 // searches only above it: the start of the range that ends at the head, not the data below the hole.
 func TestLowerBoundSearchSplitsAtCurrentBound(t *testing.T) {
-	calculator := plainCalculator()
-	calculator.SetCurrentBound(3001)
+	calculator := plainCalculator().Retesting()
 	calls := make([]int64, 0)
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), blockInUse(3001),
 		func(context.Context) (int64, error) { return 10000, nil },
 		func(_ context.Context, height int64) (bool, error) {
 			calls = append(calls, height)
@@ -371,17 +375,41 @@ func TestLowerBoundSearchSplitsAtCurrentBound(t *testing.T) {
 
 // The failed block has data again: the split sends the search below the bound in use.
 func TestLowerBoundSearchSplitAtCurrentBoundMayGoDown(t *testing.T) {
-	calculator := plainCalculator()
-	calculator.SetCurrentBound(900)
+	latest := func(context.Context) (int64, error) { return 10000, nil }
+	probe := func(_ context.Context, height int64) (bool, error) { return height >= 100, nil }
+
+	result, err := plainCalculator().Retesting().DetectLowerBound(context.Background(), blockInUse(900), latest, probe)
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), result[0].Bound)
+
+	result, err = plainCalculator().DetectLowerBound(context.Background(), blockInUse(900), latest, probe)
+	require.NoError(t, err)
+	assert.Equal(t, int64(900), result[0].Bound, "a calculator that doesn't re-test only goes up")
+}
+
+// The main type is configured by hand, so the search gets only the bound of the other type it reports.
+// It goes up from that bound and doesn't re-test it: the re-tested type is the main one.
+func TestLowerBoundSearchGoesUpFromOtherTypeWhenMainIsConfigured(t *testing.T) {
+	calculator := fastRetries(lower_bounds.NewLowerBoundSearchCalculatorWithSupportedTypes(
+		"up-1", protocol.StateBound, []protocol.LowerBoundType{protocol.StateBound, protocol.TraceBound}, time.Minute,
+	)).Retesting()
+	trace := protocol.CurrentLowerBounds{protocol.TraceBound: protocol.NewLowerBoundData(900, 1, protocol.TraceBound)}
+	calls := make([]int64, 0)
 
 	result, err := calculator.DetectLowerBound(
-		context.Background(),
+		context.Background(), trace,
 		func(context.Context) (int64, error) { return 10000, nil },
-		func(_ context.Context, height int64) (bool, error) { return height >= 100, nil },
+		func(_ context.Context, height int64) (bool, error) {
+			calls = append(calls, height)
+			return height >= 100, nil
+		},
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(100), result[0].Bound)
+	assert.Equal(t, int64(900), result[0].Bound)
+	for _, height := range calls {
+		assert.GreaterOrEqual(t, height, int64(900))
+	}
 }
 
 // The gallop from the head jumps over a hole narrower than its step; a miss right below the
@@ -395,13 +423,12 @@ func TestContiguousLowerBoundStopsAtMissBelowCurrentBound(t *testing.T) {
 	}
 	latest := func(context.Context) (int64, error) { return 100000, nil }
 
-	calculator := plainCalculator()
-	result, err := calculator.DetectContiguousLowerBound(context.Background(), latest, probe)
+	calculator := plainCalculator().Retesting()
+	result, err := calculator.DetectContiguousLowerBound(context.Background(), nil, latest, probe)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), result[0].Bound, "without a bound in use the gallop misses the hole")
 
-	calculator.SetCurrentBound(2501)
-	result, err = calculator.DetectContiguousLowerBound(context.Background(), latest, probe)
+	result, err = calculator.DetectContiguousLowerBound(context.Background(), blockInUse(2501), latest, probe)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3001), result[0].Bound)
 }
