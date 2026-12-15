@@ -28,6 +28,8 @@ type GenericLowerBoundProcessor struct {
 
 	lowerBoundsDetectors []LowerBoundDetector
 	lowerBounds          *LowerBounds
+	// manual are the bounds configured by hand; a live bound never replaces them
+	manual map[protocol.LowerBoundType]ManualBound
 	// mu keeps publishes in the order bounds are stored, so a stale detection never follows a live bound
 	mu sync.Mutex
 }
@@ -117,6 +119,7 @@ func WithManualBounds(
 		}
 	}
 	processor.lowerBoundsDetectors = detectors
+	processor.manual = manual
 	return processor
 }
 
@@ -294,7 +297,11 @@ func (b *GenericLowerBoundProcessor) publishIfCurrent(bound protocol.LowerBoundD
 }
 
 // UpdateLiveBound applies a bound from a failed request at once; it only raises the bound.
+// A configured bound wins over it.
 func (b *GenericLowerBoundProcessor) UpdateLiveBound(data protocol.LowerBoundData) {
+	if _, configured := b.manual[data.Type]; configured {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if last, ok := b.lowerBounds.GetLastBound(data.Type); ok && data.Bound <= last.Bound {
