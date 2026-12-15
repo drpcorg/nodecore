@@ -50,7 +50,7 @@ func NewBitcoinLowerBoundDetector(
 	}
 }
 
-func (b *BitcoinLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (b *BitcoinLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	info, err := b.fetchBlockchainInfo(ctx)
 	if err != nil {
 		return b.fallback(fmt.Errorf("cannot fetch blockchain info: %w", err)), nil

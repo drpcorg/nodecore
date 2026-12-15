@@ -22,7 +22,7 @@ func NewStarknetLowerBoundDetector(upstreamId string) *StarknetLowerBoundDetecto
 	return &StarknetLowerBoundDetector{upstreamId: upstreamId}
 }
 
-func (s *StarknetLowerBoundDetector) DetectLowerBound(_ context.Context) ([]protocol.LowerBoundData, error) {
+func (s *StarknetLowerBoundDetector) DetectLowerBound(_ context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	return []protocol.LowerBoundData{
 		protocol.NewLowerBoundDataNow(1, protocol.StateBound),
 		protocol.NewLowerBoundDataNow(1, protocol.BlockBound),

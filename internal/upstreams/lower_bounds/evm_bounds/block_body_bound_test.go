@@ -128,7 +128,7 @@ func blockDetector(connector *mocks.ConnectorMock) *evm_bounds.EvmLowerBoundDete
 
 func detectBlockBound(t *testing.T, detector *evm_bounds.EvmLowerBoundDetector) int64 {
 	t.Helper()
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	require.Equal(t, protocol.BlockBound, result[0].Type)
@@ -289,7 +289,7 @@ func TestEvmBlockLowerBoundDetectorLeavesGoldBlockPauseWhenContextEnds(t *testin
 	defer cancel()
 
 	started := time.Now()
-	_, _ = detector.DetectLowerBound(ctx)
+	_, _ = detector.DetectLowerBound(ctx, nil)
 
 	assert.Less(t, time.Since(started), pause)
 }
@@ -311,7 +311,7 @@ func TestEvmTxLowerBoundDetectorIgnoresTransactionsRootShape(t *testing.T) {
 
 	detector := fastEvm(evm_bounds.NewEvmTxLowerBoundDetector("id", evmChain(), time.Second, connector))
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, int64(1), result[0].Bound)

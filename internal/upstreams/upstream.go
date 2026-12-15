@@ -258,8 +258,12 @@ func (u *GenericUpstream) UpdateBlock(block protocol.Block, blockType protocol.B
 	u.processorAggregator.UpdateBlock(event_processors.NewGenericBlockUpdateData(block, blockType))
 }
 
+// UpdateLowerBound applies a live correction from a failed request. The lower-bound processor owns
+// the bounds, configured ones included; without one (no detection, none configured) the state takes it.
 func (u *GenericUpstream) UpdateLowerBound(data protocol.LowerBoundData) {
-	u.state.emit(&protocol.LowerBoundUpstreamStateEvent{Data: data})
+	if !u.processorAggregator.UpdateLiveLowerBound(data) {
+		u.state.emit(&protocol.LowerBoundUpstreamStateEvent{Data: data})
+	}
 }
 
 func (u *GenericUpstream) UpdateHeadLag(lag int64) {

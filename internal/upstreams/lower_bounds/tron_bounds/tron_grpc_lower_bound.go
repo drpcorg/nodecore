@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 // TronGrpcLowerBoundDetector is the gRPC twin of TronLowerBoundDetector -
@@ -42,8 +41,8 @@ func NewTronGrpcLowerBoundDetector(
 	}
 }
 
-func (t *TronGrpcLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	bounds, err := t.LowerBoundSearchCalculator.DetectLowerBound(ctx, t.fetchLatestHeight, t.probe)
+func (t *TronGrpcLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	bounds, err := t.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, t.fetchLatestHeight, t.probe)
 	if err != nil {
 		return nil, err
 	}
@@ -93,4 +92,3 @@ func (t *TronGrpcLowerBoundDetector) probe(ctx context.Context, height int64) (b
 }
 
 var _ lower_bounds.LowerBoundDetector = (*TronGrpcLowerBoundDetector)(nil)
-var _ utils.Resetter = (*TronGrpcLowerBoundDetector)(nil)

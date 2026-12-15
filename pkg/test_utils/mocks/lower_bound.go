@@ -17,8 +17,8 @@ func NewLowerBoundDetectorMock() *LowerBoundDetectorMock {
 	return &LowerBoundDetectorMock{}
 }
 
-func (m *LowerBoundDetectorMock) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	args := m.Called(ctx)
+func (m *LowerBoundDetectorMock) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	args := m.Called(ctx, current)
 	var bounds []protocol.LowerBoundData
 	if args.Get(0) != nil {
 		bounds = args.Get(0).([]protocol.LowerBoundData)
@@ -69,6 +69,10 @@ func (m *LowerBoundProcessorMock) Subscribe(name string) *utils.Subscription[pro
 func (m *LowerBoundProcessorMock) PredictLowerBound(boundType protocol.LowerBoundType, timeOffset int64) int64 {
 	args := m.Called(boundType, timeOffset)
 	return args.Get(0).(int64)
+}
+
+func (m *LowerBoundProcessorMock) UpdateLiveBound(data protocol.LowerBoundData) {
+	m.Called(data)
 }
 
 func (m *LowerBoundProcessorMock) Publish(data protocol.LowerBoundData) {

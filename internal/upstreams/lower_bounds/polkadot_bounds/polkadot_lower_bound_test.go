@@ -102,7 +102,7 @@ func TestPolkadotLowerBoundSupportedTypesAndPeriod(t *testing.T) {
 
 func TestPolkadotLowerBoundFindsPrunedBoundary(t *testing.T) {
 	result, err := newDetector(&pruningNode{latest: 1000, stateFrom: 900}).
-		DetectLowerBound(context.Background())
+		DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, protocol.StateBound, result[0].Type)
@@ -111,7 +111,7 @@ func TestPolkadotLowerBoundFindsPrunedBoundary(t *testing.T) {
 
 func TestPolkadotLowerBoundArchiveNodeConvergesLow(t *testing.T) {
 	result, err := newDetector(&pruningNode{latest: 1000, stateFrom: 1}).
-		DetectLowerBound(context.Background())
+		DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, int64(1), result[0].Bound)
@@ -148,7 +148,7 @@ func (n *nullHashNode) SendRequest(_ context.Context, req protocol.RequestHolder
 func TestPolkadotLowerBoundTreatsNullBlockHashAsNoData(t *testing.T) {
 	node := &nullHashNode{latest: 1000, blockFrom: 900}
 
-	result, err := newDetector(node).DetectLowerBound(context.Background())
+	result, err := newDetector(node).DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, int64(900), result[0].Bound)
@@ -172,7 +172,7 @@ func TestPolkadotLowerBoundTreatsNullMetadataAsNoData(t *testing.T) {
 
 	// Nothing is retained anywhere, so the search cannot confirm a bound and must
 	// report failure rather than publish a bogus 1.
-	_, err := newDetector(connector).DetectLowerBound(context.Background())
+	_, err := newDetector(connector).DetectLowerBound(context.Background(), nil)
 	assert.Error(t, err)
 }
 
@@ -183,7 +183,7 @@ func TestPolkadotLowerBoundLatestHeightFailure(t *testing.T) {
 	connector.On("SendRequest", mock.Anything, mock.Anything).
 		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ResponseErrorWithData(1, "boom", nil)))
 
-	result, err := newDetector(connector).DetectLowerBound(context.Background())
+	result, err := newDetector(connector).DetectLowerBound(context.Background(), nil)
 	assert.Nil(t, result)
 	assert.Error(t, err)
 }

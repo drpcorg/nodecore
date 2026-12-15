@@ -22,7 +22,7 @@ func TestCelestiaLowerBoundDetector(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponse("1", []byte(tailHeader), 200, protocol.JsonRpc)).Once()
 
 	detector := celestia_bounds.NewCelestiaLowerBoundDetector("id", chains.GetChain("celestia").Chain, time.Second, conn)
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	conn.AssertExpectations(t)
 
@@ -39,7 +39,7 @@ func TestCelestiaLowerBoundDetectorRetriesThenFails(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ResponseErrorWithData(-32601, "method 'header.Tail' not found", nil))).Times(3)
 
 	detector := celestia_bounds.NewCelestiaLowerBoundDetector("id", chains.GetChain("celestia").Chain, time.Second, conn)
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 	require.Error(t, err)
 	assert.Nil(t, bounds)
 	conn.AssertExpectations(t)

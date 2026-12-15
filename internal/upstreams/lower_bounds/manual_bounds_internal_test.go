@@ -31,6 +31,25 @@ func TestWithManualBoundsWithoutDetectedProcessor(t *testing.T) {
 	assert.Equal(t, int64(5), processor.PredictLowerBound(protocol.StateBound, 0))
 }
 
+// A live correction from a failed request must not replace a configured bound.
+func TestWithManualBoundsIgnoresLiveBoundOfConfiguredType(t *testing.T) {
+	processor := WithManualBounds(context.Background(), "up-1", map[protocol.LowerBoundType]ManualBound{protocol.StateBound: {Value: 100}}, nil, nil)
+	sub := processor.Subscribe("sub-1")
+	defer sub.Unsubscribe()
+
+	state := protocol.NewLowerBoundDataNow(500, protocol.StateBound)
+	state.Kind = protocol.LowerBoundLive
+	trace := protocol.NewLowerBoundDataNow(500, protocol.TraceBound)
+	trace.Kind = protocol.LowerBoundLive
+	processor.UpdateLiveBound(state)
+	processor.UpdateLiveBound(trace)
+
+	assert.Equal(t, trace, <-sub.Events, "a type that is not configured takes the live bound")
+	assert.Empty(t, sub.Events)
+	_, stored := processor.lowerBounds.GetLastBound(protocol.StateBound)
+	assert.False(t, stored)
+}
+
 type resetCountingDetector struct {
 	FixedBoundDetector
 	resets int

@@ -56,7 +56,7 @@ func NewStellarLowerBoundDetector(
 	}
 }
 
-func (s *StellarLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (s *StellarLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	retryPolicy := retrypolicy.NewBuilder[*specific_helpers.StellarHealth]().
 		WithMaxAttempts(stellarRetryAttempts).
 		WithDelay(stellarRetryDelay).

@@ -66,7 +66,7 @@ func TestBitcoinLowerBoundDetector_UnprunedReturnsOne(t *testing.T) {
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := boundsByType(t, result)
@@ -82,7 +82,7 @@ func TestBitcoinLowerBoundDetector_PrunedReturnsPruneHeight(t *testing.T) {
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := boundsByType(t, result)
@@ -102,11 +102,11 @@ func TestBitcoinLowerBoundDetector_ErrorWithCacheRetainsCachedBound(t *testing.T
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 
-	result, err = detector.DetectLowerBound(context.Background())
+	result, err = detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 	got := boundsByType(t, result)
@@ -122,7 +122,7 @@ func TestBitcoinLowerBoundDetector_ErrorWithoutCacheEmitsUnknownBound(t *testing
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, protocol.UnknownBound, result[0].Type)
@@ -137,7 +137,7 @@ func TestBitcoinLowerBoundDetector_PrunedWithoutPruneHeightFallsBack(t *testing.
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, protocol.UnknownBound, result[0].Type)
@@ -155,12 +155,12 @@ func TestBitcoinLowerBoundDetector_ResetForgetsTheCachedBound(t *testing.T) {
 		Return(protocol.NewHttpUpstreamResponseWithError(protocol.ServerError()))
 
 	detector := bitcoin_bounds.NewBitcoinLowerBoundDetector("id", chains.BITCOIN, time.Second, connector)
-	_, err := detector.DetectLowerBound(context.Background())
+	_, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 
 	detector.Reset()
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, result, 1)
 	assert.Equal(t, protocol.UnknownBound, result[0].Type, "nothing is left to fall back to")

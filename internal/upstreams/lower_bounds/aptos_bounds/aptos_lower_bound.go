@@ -57,7 +57,7 @@ func NewAptosLowerBoundDetector(
 // version-addressed request was rejected for having no bound data. Slot is also
 // the axis the head's own Slot field already carries for Aptos. BlockBound stays
 // in block-height space.
-func (a *AptosLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (a *AptosLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	info, err := a.fetchLedgerInfo(ctx)
 	if err != nil {
 		return a.fallback(err), nil

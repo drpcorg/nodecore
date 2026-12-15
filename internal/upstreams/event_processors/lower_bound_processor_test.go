@@ -105,3 +105,17 @@ func TestGenericLowerBoundEventProcessorPredictLowerBound(t *testing.T) {
 	assert.Equal(t, int64(345), processor.PredictLowerBound(protocol.StateBound, 12))
 	lowerBoundProcessor.AssertExpectations(t)
 }
+
+func TestUpstreamProcessorAggregatorPassesLiveBoundToLowerBoundProcessor(t *testing.T) {
+	lowerBoundProcessor := mocks.NewLowerBoundProcessorMock()
+	processor := event_processors.NewGenericLowerBoundEventProcessor(context.Background(), "upstream-1", lowerBoundProcessor)
+	data := protocol.NewLowerBoundData(5000, 456, protocol.StateBound)
+	data.Kind = protocol.LowerBoundLive
+	lowerBoundProcessor.On("UpdateLiveBound", data).Return()
+
+	aggregator := event_processors.NewUpstreamProcessorAggregator([]event_processors.UpstreamStateEventProcessor{processor})
+	assert.True(t, aggregator.UpdateLiveLowerBound(data))
+	lowerBoundProcessor.AssertExpectations(t)
+
+	assert.False(t, (&event_processors.UpstreamProcessorAggregator{}).UpdateLiveLowerBound(data), "no processor: the caller applies it")
+}

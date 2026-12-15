@@ -126,7 +126,7 @@ func TestEvmCapabilitiesServeAllBoundTypesWithSingleCall(t *testing.T) {
 
 	bounds := make(map[protocol.LowerBoundType]int64)
 	for _, detector := range detectors {
-		result, err := detector.DetectLowerBound(context.Background())
+		result, err := detector.DetectLowerBound(context.Background(), nil)
 		require.NoError(t, err)
 		for _, data := range result {
 			bounds[data.Type] = data.Bound
@@ -168,7 +168,7 @@ func TestEvmCapabilitiesConcurrentDetectorsShareOneFetch(t *testing.T) {
 		wg.Add(1)
 		go func(d lower_bounds.LowerBoundDetector) {
 			defer wg.Done()
-			result, err := d.DetectLowerBound(context.Background())
+			result, err := d.DetectLowerBound(context.Background(), nil)
 			assert.NoError(t, err)
 			assert.NotEmpty(t, result)
 		}(detector)
@@ -192,11 +192,11 @@ func TestEvmCapabilitiesStateBelowReportedBoundFallsToSearch(t *testing.T) {
 	stateDetector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 	blockDetector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	stateResult, err := stateDetector.DetectLowerBound(context.Background())
+	stateResult, err := stateDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.StateBound: 40, protocol.TraceBound: 40}, boundsByType(stateResult))
 
-	blockResult, err := blockDetector.DetectLowerBound(context.Background())
+	blockResult, err := blockDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.BlockBound: 1}, boundsByType(blockResult))
 
@@ -223,7 +223,7 @@ func TestEvmCapabilitiesStateKeptWhenBelowReportedBoundIsUnavailable(t *testing.
 			capabilities := evm_bounds.NewEvmCapabilities("id", evmChain(), time.Second, connector)
 			detector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-			result, err := detector.DetectLowerBound(context.Background())
+			result, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.StateBound: 100, protocol.TraceBound: 100}, boundsByType(result))
 
@@ -244,7 +244,7 @@ func TestEvmCapabilitiesBlocksBelowReportedBoundFallToSearch(t *testing.T) {
 	capabilities := evm_bounds.NewEvmCapabilities("id", evmChain(), time.Second, connector)
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.BlockBound: 30}, boundsByType(result))
 	connector.AssertExpectations(t)
@@ -264,7 +264,7 @@ func TestEvmCapabilitiesTxBelowReportedBoundUsesGoldBound(t *testing.T) {
 	capabilities := evm_bounds.NewEvmCapabilities("id", chain, time.Second, connector)
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", chain, time.Second, connector).WithCapabilities(capabilities)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.TxBound: 1}, boundsByType(result))
 	assert.Equal(t, 0, countRequests(connector, "eth_blockNumber"))
@@ -278,7 +278,7 @@ func TestEvmCapabilitiesProofsBelowReportedBoundFallToSearch(t *testing.T) {
 	expectProofsAbove(connector, 30)
 	expectLatest(connector, "0x1000")
 
-	result, err := proofDetector(connector).DetectLowerBound(context.Background())
+	result, err := proofDetector(connector).DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 30}, boundsByType(result))
 	connector.AssertExpectations(t)
@@ -291,7 +291,7 @@ func TestEvmCapabilitiesArchiveStateIsNotProbed(t *testing.T) {
 	capabilities := evm_bounds.NewEvmCapabilities("id", evmChain(), time.Second, connector)
 	detector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.StateBound: 1, protocol.TraceBound: 1}, boundsByType(result))
 	assert.Len(t, connector.Calls, 1)
@@ -304,7 +304,7 @@ func TestEvmCapabilitiesZeroOldestBlockYieldsBoundOne(t *testing.T) {
 	capabilities := evm_bounds.NewEvmCapabilities("id", evmChain(), time.Second, connector)
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, result, 1)
@@ -329,11 +329,11 @@ func TestEvmCapabilitiesDisabledResourceYieldsNoBound(t *testing.T) {
 	stateDetector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 	blockDetector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	stateResult, err := stateDetector.DetectLowerBound(context.Background())
+	stateResult, err := stateDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Empty(t, stateResult)
 
-	blockResult, err := blockDetector.DetectLowerBound(context.Background())
+	blockResult, err := blockDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Len(t, blockResult, 1)
 
@@ -364,12 +364,12 @@ func TestEvmCapabilitiesUnsupportedMethodFallsBackToSearchWithoutRetry(t *testin
 			capabilities.SetProbeWindows(0, time.Hour)
 			detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-			first, err := detector.DetectLowerBound(context.Background())
+			first, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, first)
 			assert.Equal(t, int64(3), first[0].Bound)
 
-			second, err := detector.DetectLowerBound(context.Background())
+			second, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, second)
 			assert.Equal(t, int64(3), second[0].Bound)
@@ -402,12 +402,12 @@ func TestEvmCapabilitiesMalformedResponseFallsBackToSearchWithoutRetry(t *testin
 			capabilities.SetProbeWindows(0, time.Hour)
 			detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-			first, err := detector.DetectLowerBound(context.Background())
+			first, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, first)
 			assert.Equal(t, int64(3), first[0].Bound)
 
-			second, err := detector.DetectLowerBound(context.Background())
+			second, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, second)
 			assert.Equal(t, int64(3), second[0].Bound)
@@ -428,7 +428,7 @@ func TestEvmCapabilitiesTransientErrorRetriedWithinRefresh(t *testing.T) {
 	capabilities.SetRetryPolicy(3, time.Millisecond)
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, result, 1)
@@ -450,13 +450,13 @@ func TestEvmCapabilitiesTransientErrorIsNotCachedAsUnsupported(t *testing.T) {
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
 	// all attempts fail: this cycle falls back to the search
-	first, err := detector.DetectLowerBound(context.Background())
+	first, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, first)
 	assert.Equal(t, int64(3), first[0].Bound)
 
 	// next window succeeds: the failure was not cached as unsupported
-	second, err := detector.DetectLowerBound(context.Background())
+	second, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	assert.Equal(t, int64(1), second[0].Bound)
@@ -475,14 +475,14 @@ func TestEvmCapabilitiesReprobeUnsupportedAfterInterval(t *testing.T) {
 	capabilities.SetProbeWindows(time.Hour, 30*time.Millisecond)
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	first, err := detector.DetectLowerBound(context.Background())
+	first, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, first)
 	assert.Equal(t, int64(3), first[0].Bound)
 
 	time.Sleep(50 * time.Millisecond)
 
-	second, err := detector.DetectLowerBound(context.Background())
+	second, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	assert.Equal(t, int64(1), second[0].Bound)
@@ -514,13 +514,13 @@ func TestEvmCapabilitiesPartialResponseFallsBackPerDetector(t *testing.T) {
 	txDetector := evm_bounds.NewEvmTxLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 	proofDetector := evm_bounds.NewEvmProofLowerBoundDetector("id", evmChain(), time.Second, connector).WithCapabilities(capabilities)
 
-	txResult, err := txDetector.DetectLowerBound(context.Background())
+	txResult, err := txDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, txResult, 1)
 	assert.Equal(t, protocol.TxBound, txResult[0].Type)
 	assert.Equal(t, int64(50), txResult[0].Bound)
 
-	proofResult, err := proofDetector.DetectLowerBound(context.Background())
+	proofResult, err := proofDetector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, proofResult, 1)
 	assert.Equal(t, protocol.ProofBound, proofResult[0].Type)

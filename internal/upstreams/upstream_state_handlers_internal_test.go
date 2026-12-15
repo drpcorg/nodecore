@@ -44,7 +44,7 @@ func TestLowerBoundChangedNeverLowersExceptArchiveReset(t *testing.T) {
 	assert.Equal(t, int64(93637370), boundOf(state, protocol.StateBound))
 
 	state = apply(state, protocol.NewLowerBoundData(93569024, 101, protocol.StateBound))
-	assert.Equal(t, int64(93637370), boundOf(state, protocol.StateBound), "lower republish is ignored")
+	assert.Equal(t, int64(93569024), boundOf(state, protocol.StateBound), "the processor decides, a lower bound is taken")
 
 	state = apply(state, protocol.NewLowerBoundData(93637400, 102, protocol.StateBound))
 	assert.Equal(t, int64(93637400), boundOf(state, protocol.StateBound), "higher bound is accepted")
@@ -181,4 +181,33 @@ func TestHandlersWithoutMemoryAskForNothingLater(t *testing.T) {
 		assert.Equal(t, change.state, *stateEvent.State)
 		assert.Empty(t, change.later)
 	}
+}
+
+// A live bound sent straight to the state (no processor) only raises; processor bounds are taken as sent.
+func TestLowerBoundChangedLiveOnlyRaises(t *testing.T) {
+	apply := func(state protocol.UpstreamState, data protocol.LowerBoundData) protocol.UpstreamState {
+		return lowerBoundChanged(state, &protocol.LowerBoundUpstreamStateEvent{Data: data}).state
+	}
+	boundOf := func(state protocol.UpstreamState) protocol.LowerBoundData {
+		bound, _ := state.LowerBoundsInfo.GetLowerBound(protocol.StateBound)
+		return bound
+	}
+	live := func(bound, ts int64) protocol.LowerBoundData {
+		data := protocol.NewLowerBoundData(bound, ts, protocol.StateBound)
+		data.Kind = protocol.LowerBoundLive
+		return data
+	}
+	state := testUpstreamState()
+	state.HeadData = protocol.NewBlockWithHeight(10_000)
+	state = apply(state, protocol.NewLowerBoundData(1000, 100, protocol.StateBound))
+
+	state = apply(state, live(900, 101))
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "a live bound never lowers")
+
+	state = apply(state, live(5000, 102))
+	assert.Equal(t, int64(5000), boundOf(state).Bound, "a live bound raises")
+
+	state = apply(state, protocol.NewLowerBoundData(1000, 104, protocol.StateBound))
+	assert.Equal(t, int64(1000), boundOf(state).Bound, "a processor bound replaces it")
+	assert.Equal(t, protocol.LowerBoundDetected, boundOf(state).Kind)
 }

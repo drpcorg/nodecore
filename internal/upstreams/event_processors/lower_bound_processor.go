@@ -32,6 +32,10 @@ func (b *GenericLowerBoundEventProcessor) Reset() {
 	}
 }
 
+func (b *GenericLowerBoundEventProcessor) UpdateLiveBound(data protocol.LowerBoundData) {
+	b.lowerBoundProcessor.UpdateLiveBound(data)
+}
+
 func (b *GenericLowerBoundEventProcessor) Type() EventProcessorType {
 	return LowerBoundEventProcessorType
 }

@@ -45,7 +45,7 @@ func NewAlgorandLowerBoundDetector(
 	}
 }
 
-func (a *AlgorandLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (a *AlgorandLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	latest, err := a.fetchLatestRound(ctx)
 	if err != nil {
 		return a.fallback(fmt.Errorf("cannot fetch latest round: %w", err)), nil

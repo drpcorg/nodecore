@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 )
 
 const (
@@ -72,26 +71,45 @@ func newEvmLowerBoundDetectorWithSupportedTypes(
 	maxOffset int,
 ) *EvmLowerBoundDetector {
 	return &EvmLowerBoundDetector{
-		LowerBoundSearchCalculator: lower_bounds.NewLowerBoundSearchCalculatorWithOffset(upstreamId, boundType, supportedTypes, evmLowerBoundPeriod, maxOffset),
+		LowerBoundSearchCalculator: lower_bounds.NewLowerBoundSearchCalculatorWithOffset(upstreamId, boundType, supportedTypes, evmLowerBoundPeriod, maxOffset).Retesting(),
 		evmRpcClient:               evmRpcClient{connector: connector, chain: chain, internalTimeout: internalTimeout},
 		goldBlockRetryDelay:        evmGoldBlockRetryDelay,
 	}
 }
 
-func (e *EvmLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	if results, ok := e.detectFromCapabilities(ctx); ok {
+func (e *EvmLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	// a reported answer stands without a search only when it doesn't go below the bound in use
+	retested := e.RetestedBound(current)
+	if results, ok := e.detectFromCapabilities(ctx); ok && reportedAtOrAbove(results, e.MainBoundType, retested) {
 		return results, nil
 	}
-	if results, ok := e.detectFromGoldBound(ctx); ok {
+	if results, ok := e.detectFromGoldBound(ctx); ok && reportedAtOrAbove(results, e.MainBoundType, retested) {
 		return results, nil
 	}
 	if e.MainBoundType == protocol.ReceiptsBound {
-		return e.DetectContiguousLowerBound(ctx, e.fetchLatestHeight, e.probeReceipts)
+		return e.DetectContiguousLowerBound(ctx, current, e.fetchLatestHeight, e.probeReceipts)
 	}
 	if e.MainBoundType == protocol.BlockBound && e.servesBareHeaders(ctx) {
-		return e.DetectContiguousLowerBoundWithOffset(ctx, e.fetchLatestHeight, e.probeBlockBody, evmLowerBoundMaxOffset)
+		return e.DetectContiguousLowerBoundWithOffset(ctx, current, e.fetchLatestHeight, e.probeBlockBody, evmLowerBoundMaxOffset)
 	}
-	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, e.fetchLatestHeight, e.probe)
+	return e.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, e.fetchLatestHeight, e.probe)
+}
+
+func (e *EvmLowerBoundDetector) RetestedType() protocol.LowerBoundType {
+	return e.MainBoundType
+}
+
+// reportedAtOrAbove says whether a reported answer keeps the main bound at or above current (0: no re-test).
+func reportedAtOrAbove(results []protocol.LowerBoundData, main protocol.LowerBoundType, current int64) bool {
+	if current <= 1 {
+		return true
+	}
+	for _, result := range results {
+		if result.Type == main {
+			return result.Bound >= current
+		}
+	}
+	return true
 }
 
 func (e *EvmLowerBoundDetector) probe(ctx context.Context, height int64) (bool, error) {
@@ -151,4 +169,3 @@ func (r evmRpcClient) call(ctx context.Context, method string, params any) ([]by
 }
 
 var _ lower_bounds.LowerBoundDetector = (*EvmLowerBoundDetector)(nil)
-var _ utils.Resetter = (*EvmLowerBoundDetector)(nil)

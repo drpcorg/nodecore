@@ -104,7 +104,7 @@ func TestSuiEpochLowerBoundSearchFindsFirstServedEpoch(t *testing.T) {
 		On("SendRequest", mock.Anything, mock.MatchedBy(probedEpochMatches(func(e uint64) bool { return e >= firstServed }))).
 		Return(protocol.NewGrpcUpstreamResponse("1", epochBytes(t, firstServed)))
 
-	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background())
+	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
@@ -124,7 +124,7 @@ func TestSuiEpochLowerBoundTransientErrorIsNotPruned(t *testing.T) {
 		On("SendRequest", mock.Anything, mock.MatchedBy(matchSuiGrpc(suiGetEpochMethod))).
 		Return(epochGrpcError(codes.Unavailable, "node is overloaded"))
 
-	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background())
+	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background(), nil)
 
 	require.Error(t, err)
 	assert.Empty(t, bounds)
@@ -141,7 +141,7 @@ func TestSuiEpochLowerBoundEmptyResponseIsAnError(t *testing.T) {
 		On("SendRequest", mock.Anything, mock.MatchedBy(matchSuiGrpc(suiGetEpochMethod))).
 		Return(protocol.NewGrpcUpstreamResponse("1", []byte{}))
 
-	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background())
+	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background(), nil)
 
 	require.Error(t, err)
 	assert.Empty(t, bounds)
@@ -159,7 +159,7 @@ func TestSuiEpochLowerBoundArchiveNodeReportsOne(t *testing.T) {
 		On("SendRequest", mock.Anything, mock.MatchedBy(probedEpochMatches(func(uint64) bool { return true }))).
 		Return(protocol.NewGrpcUpstreamResponse("1", epochBytes(t, 0)))
 
-	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background())
+	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
@@ -174,7 +174,7 @@ func TestSuiEpochLowerBoundNoLatestEpochIsAnError(t *testing.T) {
 		On("SendRequest", mock.Anything, mock.MatchedBy(matchSuiGrpc(suiServiceInfoMethod))).
 		Return(protocol.NewGrpcUpstreamResponse("1", []byte{}))
 
-	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background())
+	bounds, err := newEpochDetector(connector).DetectLowerBound(context.Background(), nil)
 
 	require.Error(t, err)
 	assert.Empty(t, bounds)

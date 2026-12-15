@@ -49,7 +49,7 @@ func NewAztecLowerBoundDetector(
 	}
 }
 
-func (a *AztecLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (a *AztecLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	bound, err := a.fetchOldestHistoric(ctx)
 	if err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package lower_bounds
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/drpcorg/nodecore/internal/protocol"
@@ -15,6 +16,7 @@ type LowerBoundProcessor interface {
 	utils.Lifecycle
 	Subscribe(name string) *utils.Subscription[protocol.LowerBoundData]
 	PredictLowerBound(boundType protocol.LowerBoundType, timeOffset int64) int64
+	UpdateLiveBound(data protocol.LowerBoundData)
 }
 
 type GenericLowerBoundProcessor struct {
@@ -26,6 +28,10 @@ type GenericLowerBoundProcessor struct {
 
 	lowerBoundsDetectors []LowerBoundDetector
 	lowerBounds          *LowerBounds
+	// manual are the bounds configured by hand; a live bound never replaces them
+	manual map[protocol.LowerBoundType]ManualBound
+	// mu keeps publishes in the order bounds are stored, so a stale detection never follows a live bound
+	mu sync.Mutex
 }
 
 func NewGenericLowerBoundProcessor(
@@ -113,6 +119,7 @@ func WithManualBounds(
 		}
 	}
 	processor.lowerBoundsDetectors = detectors
+	processor.manual = manual
 	return processor
 }
 
@@ -123,7 +130,10 @@ func (b *GenericLowerBoundProcessor) PredictLowerBound(bt protocol.LowerBoundTyp
 // Reset forgets every bound this processor has published and tells its detectors to forget
 // theirs. Without it a bound lower than the last one is never published again.
 func (b *GenericLowerBoundProcessor) Reset() {
+	// under the lock a live bound takes, so one from a request in flight can't interleave
+	b.mu.Lock()
 	b.lowerBounds.Reset()
+	b.mu.Unlock()
 	for _, detector := range b.lowerBoundsDetectors {
 		if resetter, ok := detector.(utils.Resetter); ok {
 			resetter.Reset()
@@ -151,13 +161,7 @@ func (b *GenericLowerBoundProcessor) Start() {
 					return
 				case lowerBound, ok := <-lowerBoundChan:
 					if ok {
-						// configured bounds repeat every 10s; WithManualBounds logs them once
-						event := log.Info()
-						if lowerBound.Kind != protocol.LowerBoundDetected {
-							event = log.Debug()
-						}
-						event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, lowerBound.Type.String(), lowerBound.Bound)
-						b.subManager.Publish(lowerBound)
+						b.publishIfCurrent(lowerBound)
 					}
 				}
 			}
@@ -213,7 +217,13 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	detector LowerBoundDetector,
 	boundsChan chan protocol.LowerBoundData,
 ) {
-	bounds, err := detector.DetectLowerBound(ctx)
+	retested := protocol.UnknownBound
+	if retesting, ok := detector.(RetestingDetector); ok {
+		retested = retesting.RetestedType()
+	}
+	// the detector searches from the bounds in use, a live one included; it keeps none itself
+	current := b.currentBounds()
+	bounds, err := detector.DetectLowerBound(ctx, current)
 	if ctx.Err() != nil {
 		// a cancelled detection has no verdict. Stop does not wait for it, so it can end
 		// after a Reset, and publishing its result would bring back what the reset cleared
@@ -231,23 +241,75 @@ func (b *GenericLowerBoundProcessor) processBounds(
 	}
 
 	for _, data := range bounds {
-		var bound int64
-		lastBound, ok := b.lowerBounds.GetLastBound(data.Type)
-		if !ok {
-			bound = 0
-		} else {
-			bound = lastBound.Bound
+		// judged against the bound the detector was given; a live bound that came later wins below
+		last, ok := current[data.Type]
+		if !acceptDetected(data, last, ok, retested != protocol.UnknownBound && data.Type == retested) {
+			continue
 		}
-
-		if data.Bound >= bound || data.Bound == 1 {
-			b.publishBound(data, boundsChan)
+		b.mu.Lock()
+		// a live bound may have arrived during the search
+		if current, has := b.lowerBounds.GetLastBound(data.Type); has && current != last && data.Bound < current.Bound {
+			b.mu.Unlock()
+			continue
 		}
+		b.lowerBounds.UpdateBound(data)
+		b.mu.Unlock()
+		boundsChan <- data
 	}
 }
 
-func (b *GenericLowerBoundProcessor) publishBound(data protocol.LowerBoundData, boundsChan chan protocol.LowerBoundData) {
+// acceptDetected says whether a detected bound replaces the last one. A lower value is taken when the
+// detector re-tested the bound (its search split there), or as the archive reset (1) over a detected bound.
+// A live bound otherwise stays: data below a hole doesn't count.
+func acceptDetected(data, last protocol.LowerBoundData, hasLast, retested bool) bool {
+	switch {
+	case !hasLast || data.Bound >= last.Bound:
+		return true
+	case retested:
+		return true
+	case last.Kind == protocol.LowerBoundLive:
+		return false
+	default:
+		return data.Bound == 1
+	}
+}
+
+func (b *GenericLowerBoundProcessor) currentBounds() protocol.CurrentLowerBounds {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lowerBounds.LastBounds()
+}
+
+// publishIfCurrent publishes a detected bound unless a live bound replaced it after it was stored.
+func (b *GenericLowerBoundProcessor) publishIfCurrent(bound protocol.LowerBoundData) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if last, ok := b.lowerBounds.GetLastBound(bound.Type); ok && last != bound {
+		return
+	}
+	// configured bounds repeat every 10s; WithManualBounds logs them once
+	event := log.Info()
+	if bound.Kind != protocol.LowerBoundDetected {
+		event = log.Debug()
+	}
+	event.Msgf("upstream '%s' lower bound of type %s is %d", b.upstreamId, bound.Type.String(), bound.Bound)
+	b.subManager.Publish(bound)
+}
+
+// UpdateLiveBound applies a bound from a failed request at once; it only raises the bound.
+// A configured bound wins over it.
+func (b *GenericLowerBoundProcessor) UpdateLiveBound(data protocol.LowerBoundData) {
+	if _, configured := b.manual[data.Type]; configured {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if last, ok := b.lowerBounds.GetLastBound(data.Type); ok && data.Bound <= last.Bound {
+		return
+	}
 	b.lowerBounds.UpdateBound(data)
-	boundsChan <- data
+	log.Info().Msgf("upstream '%s' lower bound of type %s is %d (failed request)", b.upstreamId, data.Type.String(), data.Bound)
+	b.subManager.Publish(data)
 }
 
 var _ LowerBoundProcessor = (*GenericLowerBoundProcessor)(nil)
