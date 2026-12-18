@@ -36,7 +36,9 @@ runs:
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version: ${{ inputs.go-version }}
-        cache: true
+        # Release runs build the published binaries: never restore a cache
+        # there, as a poisoned cache entry would end up in the release.
+        cache: ${{ github.event_name != 'release' }}
         cache-dependency-path: |
           go.sum
           go.mod
@@ -44,12 +46,16 @@ runs:
     - name: Generate cache keys
       id: cache-keys
       shell: bash
+      env:
+        GO_VERSION: ${{ inputs.go-version }}
+        CACHE_KEY_SUFFIX: ${{ inputs.cache-key-suffix }}
+        GO_SUM_HASH: ${{ hashFiles('**/go.sum') }}
       run: |
-        CACHE_KEY="${{ runner.os }}-go-${{ inputs.go-version }}-${{ hashFiles('**/go.sum') }}"
-        if [ -n "${{ inputs.cache-key-suffix }}" ]; then
-          CACHE_KEY="${CACHE_KEY}-${{ inputs.cache-key-suffix }}"
+        CACHE_KEY="${RUNNER_OS}-go-${GO_VERSION}-${GO_SUM_HASH}"
+        if [ -n "${CACHE_KEY_SUFFIX}" ]; then
+          CACHE_KEY="${CACHE_KEY}-${CACHE_KEY_SUFFIX}"
         fi
-        echo "go-cache-key=${CACHE_KEY}" >> $GITHUB_OUTPUT
+        echo "go-cache-key=${CACHE_KEY}" >> "$GITHUB_OUTPUT"
         echo "Generated cache key: ${CACHE_KEY}"
 
     - name: Download dependencies

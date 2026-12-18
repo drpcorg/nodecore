@@ -12,19 +12,14 @@ runs:
     - name: Checkout repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install yq
-      shell: bash
-      run: |
-        YQ_VERSION=v4.45.1
-        sudo curl -L https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64 -o /usr/local/bin/yq
-        sudo chmod +x /usr/local/bin/yq
-        yq --version
-
+    # yq (mikefarah v4) is preinstalled on the GitHub-hosted Ubuntu runners.
     - name: Validate chart version
       shell: bash
+      env:
+        CHART_PATH: ${{ inputs.chart-path }}
       run: |
-        CHART_PATH="${{ inputs.chart-path }}"
-        CHART_VERSION=`yq e '.version' "$CHART_PATH/Chart.yaml"`
+        yq --version
+        CHART_VERSION=$(yq e '.version' "$CHART_PATH/Chart.yaml")
         echo "CHART_VERSION=$CHART_VERSION"
 
         LATEST_TAG=$(git fetch --tags && git tag -l "nodecore-*" | sort -V | tail -n1)
