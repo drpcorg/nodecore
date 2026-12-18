@@ -10,7 +10,7 @@ require (
 	github.com/deckarep/golang-set/v2 v2.9.0
 	github.com/dop251/goja v0.0.0-20250531102226-cb187b08699c
 	github.com/dop251/goja_nodejs v0.0.0-20250409162600-f7acab6894b0
-	github.com/drpcorg/public v1.5.8
+	github.com/drpcorg/public v1.5.9-0.20261218151321-b7b8d48cd3a6
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/evanw/esbuild v0.28.2
 	github.com/failsafe-go/failsafe-go v0.9.8
@@ -88,7 +88,6 @@ require (
 	github.com/google/pprof v0.0.0-20241210010833-40e02aabc2ad // indirect
 	github.com/grafana/pyroscope-go/godeltaprof v0.1.12 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
-	github.com/imdario/mergo v0.3.16 // indirect
 	github.com/itchyny/gojq v0.12.19 // indirect
 	github.com/itchyny/timefmt-go v0.1.8 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
