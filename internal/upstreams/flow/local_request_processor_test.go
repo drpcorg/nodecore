@@ -186,10 +186,12 @@ func TestLocalRequestProcessorWeb3Sha3(t *testing.T) {
 	assert.Nil(t, wrapper.Response.GetError())
 	assert.Equal(t, `"0x47173285a8d7341e5e972fc677286384f802f8ef42a5ec5f03bbfa254cb01fad"`, string(wrapper.Response.ResponseResult()))
 
-	for _, params := range []string{`["hello"]`, `[]`, `[1]`} {
-		wrapper := processLocal(chains.ETHEREUM, "eth", "web3_sha3", params, true)
-		require.NotNil(t, wrapper.Response.GetError(), params)
-		assert.Equal(t, protocol.InvalidParams, wrapper.Response.GetError().Code, params)
+	for _, ws := range []bool{false, true} {
+		for _, params := range []string{`["hello"]`, `[]`, `[1]`, `["0x12","extra"]`, `{"0":"0x12"}`, `null`, ""} {
+			wrapper := processLocal(chains.ETHEREUM, "eth", "web3_sha3", params, ws)
+			require.NotNil(t, wrapper.Response.GetError(), params)
+			assert.Equal(t, protocol.InvalidParams, wrapper.Response.GetError().Code, params)
+		}
 	}
 }
 

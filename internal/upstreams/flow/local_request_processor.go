@@ -100,15 +100,16 @@ func web3Sha3(request protocol.RequestHolder) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	node, err := sonic.Get(body, "params", 0)
-	if err != nil {
-		return nil, fmt.Errorf("missing value for required argument 0")
+	var call struct {
+		Params []string `json:"params"`
 	}
-	input, err := node.String()
-	if err != nil {
-		return nil, fmt.Errorf("invalid argument 0: %w", err)
+	if err := sonic.Unmarshal(body, &call); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	data, err := hexutil.Decode(input)
+	if len(call.Params) != 1 {
+		return nil, fmt.Errorf("expect 1 arguments for web3_sha3")
+	}
+	data, err := hexutil.Decode(call.Params[0])
 	if err != nil {
 		return nil, fmt.Errorf("invalid argument 0: %w", err)
 	}
