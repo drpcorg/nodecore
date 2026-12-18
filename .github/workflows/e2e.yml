@@ -20,9 +20,22 @@ on:
 env:
   GO_VERSION: ${{ inputs.go-version || '1.27.4' }}
 
+permissions:
+  contents: read
+
+# This workflow is also called by the release workflow, where github.workflow
+# is the caller's name: the literal prefix keeps the called workflows out of
+# each other's group, and the event name keeps release runs apart from push
+# runs of the same commit. Other runs get a group per commit, so pushes to
+# main never wait for or replace each other. Only pull request runs cancel.
+concurrency:
+  group: e2e-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
       NODECORE_E2E_DRPC_KEY: ${{ secrets.NODECORE_E2E_DRPC_KEY }}
       NODECORE_E2E_CHAIN: ${{ vars.NODECORE_E2E_CHAIN || 'ethereum' }}

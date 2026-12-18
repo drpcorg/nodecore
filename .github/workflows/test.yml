@@ -23,9 +23,22 @@ on:
 env:
   GO_VERSION: ${{ inputs.go-version || '1.27.4' }}
 
+permissions:
+  contents: read
+
+# This workflow is also called by the release workflow, where github.workflow
+# is the caller's name: the literal prefix keeps the called workflows out of
+# each other's group, and the event name keeps release runs apart from push
+# runs of the same commit. Other runs get a group per commit, so pushes to
+# main never wait for or replace each other. Only pull request runs cancel.
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
