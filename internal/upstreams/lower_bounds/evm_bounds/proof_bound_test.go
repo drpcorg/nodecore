@@ -90,7 +90,7 @@ func TestProofDetectorSyncStatusYieldsBound(t *testing.T) {
 	expectProofsSyncStatus(connector, evmOK(`{"earliest":"0x64","latest":"0xc8"}`)).Once()
 	detector := proofDetector(connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 100}, boundsByType(result))
@@ -105,7 +105,7 @@ func TestProofDetectorSyncStatusAcceptsDecimalAndCoercesZero(t *testing.T) {
 	expectProofsSyncStatus(connector, evmOK(`{"earliest":0,"latest":200}`)).Once()
 	detector := proofDetector(connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 1}, boundsByType(result))
@@ -132,11 +132,11 @@ func TestProofDetectorSyncStatusRejectedFallsToCapabilitiesEveryCycle(t *testing
 			expectProofsAbove(connector, 42)
 			detector := proofDetector(connector)
 
-			first, err := detector.DetectLowerBound(context.Background())
+			first, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 42}, boundsByType(first))
 
-			second, err := detector.DetectLowerBound(context.Background())
+			second, err := detector.DetectLowerBound(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 42}, boundsByType(second))
 
@@ -167,7 +167,7 @@ func TestProofDetectorSyncStatusMalformedOrEmptyFallsToCapabilities(t *testing.T
 			expectProofsAbove(connector, 42)
 			detector := proofDetector(connector)
 
-			result, err := detector.DetectLowerBound(context.Background())
+			result, err := detector.DetectLowerBound(context.Background(), nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 42}, boundsByType(result))
@@ -186,7 +186,7 @@ func TestProofDetectorCapabilitiesAtHeadFallsToSearch(t *testing.T) {
 	expectProofsAbove(connector, 3)
 	detector := proofDetector(connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 3}, boundsByType(result))
@@ -203,7 +203,7 @@ func TestProofDetectorCapabilitiesWithoutHeadFallsToSearch(t *testing.T) {
 	expectProofsAbove(connector, 3)
 	detector := proofDetector(connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 3}, boundsByType(result))
@@ -216,7 +216,7 @@ func TestProofDetectorCapabilitiesDisabledPublishesNothing(t *testing.T) {
 	expectCapabilities(connector, evmOK(`{"head":{"number":"0x1000"},"stateproofs":{"disabled":true}}`)).Once()
 	detector := proofDetector(connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Empty(t, result)
@@ -232,7 +232,7 @@ func TestProofDetectorWithoutCapabilitiesSearches(t *testing.T) {
 	expectProofsAbove(connector, 3)
 	detector := evm_bounds.NewEvmProofLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ProofBound: 3}, boundsByType(result))

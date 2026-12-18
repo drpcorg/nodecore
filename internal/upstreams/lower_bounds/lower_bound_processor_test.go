@@ -99,7 +99,7 @@ func TestGenericLowerBoundServiceSubscribeReturnsSubscription(t *testing.T) {
 
 func TestGenericLowerBoundServiceUsesCustomInitialDelay(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(100, 1000, protocol.StateBound),
 	}, nil).Once()
 	detector.On("Period").Return(time.Hour).Maybe()
@@ -122,7 +122,7 @@ func TestGenericLowerBoundServiceUsesCustomInitialDelay(t *testing.T) {
 func TestGenericLowerBoundServicePublishesBoundsAndPredictsThem(t *testing.T) {
 	now := time.Now().Unix()
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(100, now, protocol.StateBound),
 		protocol.NewLowerBoundData(200, now, protocol.SlotBound),
 	}, nil).Once()
@@ -150,7 +150,7 @@ func TestGenericLowerBoundServicePublishesBoundsAndPredictsThem(t *testing.T) {
 func TestGenericLowerBoundServicePredictLowerBoundUsesOffset(t *testing.T) {
 	now := time.Now().Unix()
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(100, now, protocol.StateBound),
 	}, nil).Once()
 	detector.On("Period").Return(time.Hour).Maybe()
@@ -172,11 +172,11 @@ func TestGenericLowerBoundServicePredictLowerBoundUsesOffset(t *testing.T) {
 
 func TestGenericLowerBoundServiceIgnoresDetectorErrorAndPublishesOnRetry(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return(nil, errors.New("temporary")).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return(nil, errors.New("temporary")).Once()
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(101, 1001, protocol.StateBound),
 	}, nil).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
 	detector.On("SupportedTypes").Return([]protocol.LowerBoundType{protocol.StateBound}).Maybe()
 	detector.On("Period").Return(20 * time.Millisecond).Maybe()
 
@@ -196,13 +196,13 @@ func TestGenericLowerBoundServiceIgnoresDetectorErrorAndPublishesOnRetry(t *test
 
 func TestGenericLowerBoundServiceIgnoresLowerBoundThatMovesBackwards(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(100, 1000, protocol.StateBound),
 	}, nil).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(99, 1001, protocol.StateBound),
 	}, nil).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
 	detector.On("Period").Return(20 * time.Millisecond).Maybe()
 
 	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector})
@@ -222,13 +222,13 @@ func TestGenericLowerBoundServiceIgnoresLowerBoundThatMovesBackwards(t *testing.
 
 func TestGenericLowerBoundServiceAcceptsArchivalBoundOne(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(100, 1000, protocol.StateBound),
 	}, nil).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(1, 1001, protocol.StateBound),
 	}, nil).Once()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
 	detector.On("Period").Return(20 * time.Millisecond).Maybe()
 
 	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector})
@@ -249,13 +249,13 @@ func TestGenericLowerBoundServiceAcceptsArchivalBoundOne(t *testing.T) {
 
 func TestGenericLowerBoundServicePublishesBoundsFromMultipleDetectors(t *testing.T) {
 	d1 := mocks.NewLowerBoundDetectorMock()
-	d1.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	d1.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(50, 1000, protocol.StateBound),
 	}, nil).Once()
 	d1.On("Period").Return(time.Hour).Maybe()
 
 	d2 := mocks.NewLowerBoundDetectorMock()
-	d2.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	d2.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(70, 1000, protocol.SlotBound),
 	}, nil).Once()
 	d2.On("Period").Return(time.Hour).Maybe()
@@ -283,7 +283,7 @@ func TestGenericLowerBoundServicePublishesBoundsFromMultipleDetectors(t *testing
 
 func TestGenericLowerBoundServiceStopStopsLifecycle(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(10, 1000, protocol.StateBound),
 	}, nil).Maybe()
 	detector.On("Period").Return(time.Hour).Maybe()
@@ -307,12 +307,12 @@ func TestGenericLowerBoundServiceStopDuringInitialDelaySkipsDetection(t *testing
 
 	// the delay has passed: a stopped run must not have woken up to probe the node
 	time.Sleep(150 * time.Millisecond)
-	detector.AssertNotCalled(t, "DetectLowerBound", mock.Anything)
+	detector.AssertNotCalled(t, "DetectLowerBound", mock.Anything, mock.Anything)
 }
 
 func TestGenericLowerBoundServiceSecondStartDoesNotDuplicatePublishing(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(77, 1000, protocol.StateBound),
 	}, nil).Once()
 	detector.On("Period").Return(time.Hour).Maybe()
@@ -339,7 +339,7 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 
 	blockDetector := mocks.NewLowerBoundDetectorMock()
 	blockDetector.On("SupportedTypes").Return([]protocol.LowerBoundType{protocol.BlockBound, protocol.LogsBound})
-	blockDetector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	blockDetector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundData(50, 1000, protocol.BlockBound),
 		protocol.NewLowerBoundData(60, 1000, protocol.LogsBound),
 	}, nil).Once()
@@ -377,7 +377,7 @@ func TestWithManualBoundsSkipsFullyConfiguredDetectorsAndOverridesDetectedTypes(
 	// configured bounds are static: a non-zero average speed must not move them
 	assert.Equal(t, int64(10), processor.PredictLowerBound(protocol.BlockBound, 1000))
 	assert.Equal(t, int64(1), processor.PredictLowerBound(protocol.StateBound, 1000))
-	stateDetector.AssertNotCalled(t, "DetectLowerBound", mock.Anything)
+	stateDetector.AssertNotCalled(t, "DetectLowerBound", mock.Anything, mock.Anything)
 	blockDetector.AssertExpectations(t)
 }
 
@@ -398,7 +398,7 @@ func lowerBoundServiceReporting(t *testing.T, bounds ...int64) (*lower_bounds.Ge
 	for index, bound := range bounds {
 		// a later timestamp per report: LowerBounds ignores a repeated timestamp
 		data := protocol.NewLowerBoundData(bound, time.Now().Unix()+int64(index), protocol.StateBound)
-		detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{data}, nil).Once()
+		detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{data}, nil).Once()
 	}
 	detector.On("Period").Return(time.Hour).Maybe()
 
@@ -455,7 +455,7 @@ func TestGenericLowerBoundServiceResetReachesItsDetectors(t *testing.T) {
 // run it follows.
 func TestGenericLowerBoundServiceResetIsSafeAgainstALateWrite(t *testing.T) {
 	detector := mocks.NewLowerBoundDetectorMock()
-	detector.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData{
+	detector.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData{
 		protocol.NewLowerBoundDataNow(100, protocol.StateBound),
 	}, nil).Maybe()
 	detector.On("Period").Return(time.Millisecond).Maybe()
@@ -480,7 +480,7 @@ type lateDetector struct {
 	returned chan struct{}
 }
 
-func (l *lateDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (l *lateDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	close(l.entered)
 	<-ctx.Done()
 	defer close(l.returned)
@@ -512,4 +512,165 @@ func TestGenericLowerBoundServiceDropsTheResultOfACancelledDetection(t *testing.
 
 	assertNoLowerBound(t, sub.Events, 60*time.Millisecond)
 	assert.Equal(t, int64(0), service.PredictLowerBound(protocol.StateBound, 0))
+}
+
+// stepDetector runs one detection per result the test sends.
+type stepDetector struct {
+	results chan []protocol.LowerBoundData
+}
+
+func newStepDetector() *stepDetector {
+	return &stepDetector{results: make(chan []protocol.LowerBoundData)}
+}
+
+func (d *stepDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	select {
+	case results := <-d.results:
+		return results, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (d *stepDetector) SupportedTypes() []protocol.LowerBoundType {
+	return []protocol.LowerBoundType{protocol.StateBound}
+}
+
+func (d *stepDetector) Period() time.Duration {
+	return time.Millisecond
+}
+
+// retestingStepDetector re-tests the state bound: it records the bound in use it was given to split at.
+type retestingStepDetector struct {
+	*stepDetector
+	current chan int64
+}
+
+func newRetestingStepDetector() *retestingStepDetector {
+	return &retestingStepDetector{stepDetector: newStepDetector(), current: make(chan int64, 10)}
+}
+
+func (d *retestingStepDetector) RetestedType() protocol.LowerBoundType {
+	return protocol.StateBound
+}
+
+func (d *retestingStepDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	if bound := current.Bound(protocol.StateBound); bound > 0 {
+		d.current <- bound
+	}
+	return d.stepDetector.DetectLowerBound(ctx, current)
+}
+
+func startLiveBoundService(t *testing.T, detector lower_bounds.LowerBoundDetector) (*lower_bounds.GenericLowerBoundProcessor, <-chan protocol.LowerBoundData) {
+	t.Helper()
+	service := lower_bounds.NewGenericLowerBoundProcessorWithDelay(context.Background(), "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{detector})
+	sub := service.Subscribe(t.Name())
+	t.Cleanup(sub.Unsubscribe)
+	done := startService(t, service)
+	t.Cleanup(func() { stopService(t, service, done) })
+	return service, sub.Events
+}
+
+func liveStateBound(bound int64) protocol.LowerBoundData {
+	data := protocol.NewLowerBoundDataNow(bound, protocol.StateBound)
+	data.Kind = protocol.LowerBoundLive
+	return data
+}
+
+// detected 100, then a failed request raises the bound to 5000
+func startWithLiveBound(t *testing.T, detector lower_bounds.LowerBoundDetector, results chan []protocol.LowerBoundData) (*lower_bounds.GenericLowerBoundProcessor, <-chan protocol.LowerBoundData) {
+	t.Helper()
+	service, events := startLiveBoundService(t, detector)
+	results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(100, 1000, protocol.StateBound)}
+	require.Equal(t, int64(100), waitForLowerBound(t, events, time.Second).Bound)
+	service.UpdateLiveBound(liveStateBound(5000))
+	require.Equal(t, int64(5000), waitForLowerBound(t, events, time.Second).Bound)
+	return service, events
+}
+
+func TestGenericLowerBoundServiceLiveBoundOnlyRaises(t *testing.T) {
+	detector := newStepDetector()
+	service, events := startWithLiveBound(t, detector, detector.results)
+
+	assert.Equal(t, int64(5000), service.PredictLowerBound(protocol.StateBound, 0))
+	service.UpdateLiveBound(liveStateBound(4000))
+	assertNoLowerBound(t, events, 50*time.Millisecond)
+	assert.Equal(t, int64(5000), service.PredictLowerBound(protocol.StateBound, 0))
+}
+
+func TestGenericLowerBoundServiceRetestingDetectorSplitsAtLiveBoundAndMayLowerIt(t *testing.T) {
+	detector := newRetestingStepDetector()
+	service, events := startLiveBoundService(t, detector)
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(100, 1000, protocol.StateBound)}
+	require.Equal(t, int64(100), waitForLowerBound(t, events, time.Second).Bound)
+	require.Equal(t, int64(100), <-detector.current, "the next search splits at the detected bound")
+
+	service.UpdateLiveBound(liveStateBound(5000))
+	require.Equal(t, int64(5000), waitForLowerBound(t, events, time.Second).Bound)
+
+	// that search split at 100, before the failed request: its lower result doesn't replace the live bound
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(1000, 1001, protocol.StateBound)}
+	assertNoLowerBound(t, events, 100*time.Millisecond)
+
+	// the next one splits at the live bound and found data below it: the failed block has data again
+	require.Equal(t, int64(5000), <-detector.current)
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(1000, 1002, protocol.StateBound)}
+	assert.Equal(t, int64(1000), waitForLowerBound(t, events, time.Second).Bound)
+	assert.Equal(t, int64(1000), service.PredictLowerBound(protocol.StateBound, 0))
+}
+
+func TestGenericLowerBoundServiceRetestingDetectorMayLowerDetectedBound(t *testing.T) {
+	detector := newRetestingStepDetector()
+	service, events := startLiveBoundService(t, detector)
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(5000, 1000, protocol.StateBound)}
+	require.Equal(t, int64(5000), waitForLowerBound(t, events, time.Second).Bound)
+
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(1000, 1001, protocol.StateBound)}
+	assert.Equal(t, int64(1000), waitForLowerBound(t, events, time.Second).Bound)
+	assert.Equal(t, int64(5000), <-detector.current)
+	assert.Equal(t, int64(1000), service.PredictLowerBound(protocol.StateBound, 0))
+}
+
+func TestGenericLowerBoundServiceKeepsLiveBoundOfTypeNotRetested(t *testing.T) {
+	detector := newRetestingStepDetector()
+	service, events := startLiveBoundService(t, detector)
+	detector.results <- []protocol.LowerBoundData{
+		protocol.NewLowerBoundData(100, 1000, protocol.StateBound),
+		protocol.NewLowerBoundData(100, 1000, protocol.TraceBound),
+	}
+	waitForLowerBound(t, events, time.Second)
+	waitForLowerBound(t, events, time.Second)
+	trace := protocol.NewLowerBoundDataNow(5000, protocol.TraceBound)
+	trace.Kind = protocol.LowerBoundLive
+	service.UpdateLiveBound(trace)
+	require.Equal(t, int64(5000), waitForLowerBound(t, events, time.Second).Bound)
+
+	// the state search can't re-test trace data, so a lower trace bound doesn't replace the live one
+	detector.results <- []protocol.LowerBoundData{
+		protocol.NewLowerBoundData(1000, 1001, protocol.StateBound),
+		protocol.NewLowerBoundData(1000, 1001, protocol.TraceBound),
+	}
+	assert.Equal(t, protocol.StateBound, waitForLowerBound(t, events, time.Second).Type)
+	assertNoLowerBound(t, events, 100*time.Millisecond)
+	assert.Equal(t, int64(5000), service.PredictLowerBound(protocol.TraceBound, 0))
+}
+
+func TestGenericLowerBoundServiceKeepsLiveBoundWithoutRetest(t *testing.T) {
+	detector := newStepDetector()
+	service, events := startWithLiveBound(t, detector, detector.results)
+
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(1000, 1001, protocol.StateBound)}
+	assertNoLowerBound(t, events, 100*time.Millisecond)
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(1, 1002, protocol.StateBound)}
+	assertNoLowerBound(t, events, 100*time.Millisecond)
+	assert.Equal(t, int64(5000), service.PredictLowerBound(protocol.StateBound, 0))
+}
+
+func TestGenericLowerBoundServiceTakesHigherDetectedBoundOverLive(t *testing.T) {
+	detector := newStepDetector()
+	service, events := startWithLiveBound(t, detector, detector.results)
+
+	detector.results <- []protocol.LowerBoundData{protocol.NewLowerBoundData(6000, 1001, protocol.StateBound)}
+	assert.Equal(t, int64(6000), waitForLowerBound(t, events, time.Second).Bound)
+	assert.Equal(t, int64(6000), service.PredictLowerBound(protocol.StateBound, 0))
 }

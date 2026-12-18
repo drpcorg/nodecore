@@ -10,7 +10,6 @@ import (
 	"github.com/drpcorg/nodecore/internal/upstreams/connectors"
 	"github.com/drpcorg/nodecore/internal/upstreams/lower_bounds"
 	"github.com/drpcorg/nodecore/pkg/chains"
-	"github.com/drpcorg/nodecore/pkg/utils"
 	"google.golang.org/grpc/codes"
 )
 
@@ -44,8 +43,8 @@ func NewCosmosGrpcLowerBoundDetector(
 	}
 }
 
-func (c *CosmosGrpcLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
-	return c.LowerBoundSearchCalculator.DetectLowerBound(ctx, c.fetchLatestHeight, c.probe)
+func (c *CosmosGrpcLowerBoundDetector) DetectLowerBound(ctx context.Context, current protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
+	return c.LowerBoundSearchCalculator.DetectLowerBound(ctx, current, c.fetchLatestHeight, c.probe)
 }
 
 func (c *CosmosGrpcLowerBoundDetector) fetchLatestHeight(ctx context.Context) (int64, error) {
@@ -112,4 +111,3 @@ func (c *CosmosGrpcLowerBoundDetector) probe(ctx context.Context, height int64) 
 }
 
 var _ lower_bounds.LowerBoundDetector = (*CosmosGrpcLowerBoundDetector)(nil)
-var _ utils.Resetter = (*CosmosGrpcLowerBoundDetector)(nil)

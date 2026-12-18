@@ -368,7 +368,7 @@ func TestCosmosLowerBoundSearchFindsFirstRetainedHeight(t *testing.T) {
 	)
 	detector.SetSearchRetryPolicy(1, time.Millisecond, time.Millisecond)
 
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, bounds)

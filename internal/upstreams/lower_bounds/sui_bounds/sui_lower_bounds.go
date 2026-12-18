@@ -63,7 +63,7 @@ func NewSuiLowerBoundDetector(
 	}
 }
 
-func (s *SuiLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (s *SuiLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	retryPolicy := retrypolicy.NewBuilder[*sui.GetServiceInfoResponse]().
 		WithMaxAttempts(suiRetryAttempts).
 		WithDelay(suiRetryDelay).

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09
 **Branch:** `provider_mode`
-**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2). Revised 2026-12-10 after a review: an unban carries the generation of its ban, so one armed before a reset lifts nothing, and `MethodProbeDetector.known` is reset (section 2). Revised again 2026-12-10: **the `provider` mode is dropped.** The round runs at every admission in every mode, with the checks that are enabled for the upstream; nothing in the config selects it (sections "Approaches" and 1). The file keeps its name; the first version of this design introduced the round as a new mode.
+**Status:** approved and implemented 2026-12-09. Revised the same day after implementation: the block processor keeps its memory inside a run and has no `Reset`, the Hyperliquid label detector's call counter is reset, the result of a cancelled lower-bound detection is dropped, and the block processor's `Stop` waits for its loops (section 2). Revised 2026-12-10 after a review: an unban carries the generation of its ban, so one armed before a reset lifts nothing, and `MethodProbeDetector.known` is reset (section 2). Revised again 2026-12-10: **the `provider` mode is dropped.** The round runs at every admission in every mode, with the checks that are enabled for the upstream; nothing in the config selects it (sections "Approaches" and 1). The file keeps its name; the first version of this design introduced the round as a new mode. Revised 2026-12-14: the search calculator keeps no bound. The lower-bound processor hands every detector the bounds in use, so the calculator and the detectors built on it have no `Reset` (section 2).
 
 ## Problem
 
@@ -193,8 +193,6 @@ Who implements it:
 | `GenericLowerBoundEventProcessor` | forwards to its lower-bound processor |
 | `GenericLowerBoundProcessor` | its `LowerBounds`; forwards to every detector that is a `Resetter` |
 | `LowerBounds` | the history and coefficients of every bound type |
-| `LowerBoundSearchCalculator` | `lastBound` |
-| beacon bound detector | forwards to the calculator it keeps in a field |
 | Algorand, Aptos, Bitcoin bound detectors | their remembered bound |
 | `typeFilter` | forwards to the detector it wraps |
 | `LabelsEventProcessor` | forwards to its labels processor |
@@ -218,8 +216,9 @@ merges nothing, for the reason a cancelled lower-bound detection is dropped; the
 under the lock `Reset` takes, so a round that was not cancelled always merges before a later
 reset.
 
-A detector that embeds `*LowerBoundSearchCalculator` (EVM, EVM proof, Cosmos, Cosmos gRPC, Sui,
-Polkadot, Tron, Tron gRPC) gets `Reset` by promotion and needs no code.
+`LowerBoundSearchCalculator` and the detectors built on it (EVM, EVM proof, Cosmos, Cosmos gRPC,
+Sui, Polkadot, Tron, Tron gRPC, beacon) remember no bound and have no `Reset`: the lower-bound
+processor hands them the bounds in use at every detection, so clearing `LowerBounds` is enough.
 
 Who calls it:
 
@@ -236,8 +235,8 @@ be safe for that. Every holder above keeps it in atomics or in the concurrent ma
 Safe against a data race is not enough: a late write must not bring back what the reset
 cleared. A search whose context is cancelled sees every later probe fail and ends on the last
 block it confirmed, which is too high. So what a cancelled detection returns is no verdict: the
-search calculator does not remember it, and the lower-bound processor neither stores nor
-publishes it.
+search calculator returns an error instead of it, and the lower-bound processor neither stores
+nor publishes it.
 
 The Hyperliquid label detector scans only on every fifth call and answers nothing in
 between. The state of an upstream that returns has lost its detected labels, so without the

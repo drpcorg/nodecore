@@ -71,6 +71,8 @@ const (
 	LowerBoundFixed
 	// LowerBoundHead is configured as head - N; it follows the head.
 	LowerBoundHead
+	// LowerBoundLive comes from a failed request; the next detected bound replaces it.
+	LowerBoundLive
 )
 
 type LowerBoundData struct {
@@ -78,6 +80,15 @@ type LowerBoundData struct {
 	Timestamp int64
 	Type      LowerBoundType
 	Kind      LowerBoundKind
+}
+
+// CurrentLowerBounds are the bounds in use when a detection starts, by type. The lower-bound
+// processor holds them and hands them to a detector, so a detector keeps none between cycles.
+type CurrentLowerBounds map[LowerBoundType]LowerBoundData
+
+// Bound is the bound in use of the type, 0 when there is none.
+func (c CurrentLowerBounds) Bound(boundType LowerBoundType) int64 {
+	return c[boundType].Bound
 }
 
 func NewLowerBoundData(bound, timestamp int64, boundType LowerBoundType) LowerBoundData {

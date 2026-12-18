@@ -308,7 +308,7 @@ func TestTendermintLowerBoundFromEarliestBlockHeight(t *testing.T) {
 	detector := tendermint_bounds.NewTendermintLowerBoundDetector(
 		"id", chains.GetChain("cosmos-hub").Chain, time.Second, connector,
 	)
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
@@ -329,7 +329,7 @@ func TestTendermintLowerBoundReportsZeroVerbatim(t *testing.T) {
 	detector := tendermint_bounds.NewTendermintLowerBoundDetector(
 		"id", chains.GetChain("cosmos-hub").Chain, time.Second, connector,
 	)
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
@@ -351,7 +351,7 @@ func TestTendermintLowerBoundRejectsUnparseableHeight(t *testing.T) {
 		detector := tendermint_bounds.NewTendermintLowerBoundDetector(
 			"id", chains.GetChain("cosmos-hub").Chain, time.Second, connector,
 		)
-		bounds, err := detector.DetectLowerBound(context.Background())
+		bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 		assert.Nil(t, bounds, earliest)
 		assert.ErrorContains(t, err, "earliest_block_height", earliest)

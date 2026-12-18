@@ -102,6 +102,15 @@ func matchBlockBelow(threshold int64) func(protocol.RequestHolder) bool {
 	}
 }
 
+// inUse is what the processor hands to the next detection: the previous results, by type.
+func inUse(results []protocol.LowerBoundData) protocol.CurrentLowerBounds {
+	current := protocol.CurrentLowerBounds{}
+	for _, result := range results {
+		current[result.Type] = result
+	}
+	return current
+}
+
 func expectLatest(connector *mocks.ConnectorMock, latest string) {
 	connector.
 		On("SendRequest", mock.Anything, mock.MatchedBy(matchEvmRequest("eth_blockNumber"))).
@@ -147,7 +156,7 @@ func TestEvmBlockLowerBoundDetectorBinarySearchesEarliestAvailableBlock(t *testi
 
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -162,7 +171,7 @@ func TestEvmBlockLowerBoundDetectorBinarySearchesMultipleSteps(t *testing.T) {
 
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -200,7 +209,7 @@ func TestEvmBlockLowerBoundDetectorIgnoresGenesisWhenHoleFollows(t *testing.T) {
 
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -222,7 +231,7 @@ func TestEvmStateLowerBoundDetectorFallsBackToBalanceWhenStateOverrideUnsupporte
 
 	detector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -240,7 +249,7 @@ func TestEvmStateLowerBoundDetectorParsesStateOverrideResult(t *testing.T) {
 
 	detector := evm_bounds.NewEvmStateLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -262,7 +271,7 @@ func TestEvmTxLowerBoundDetectorChecksFirstTransactionHash(t *testing.T) {
 
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -284,7 +293,7 @@ func TestEvmReceiptsLowerBoundDetectorChecksFirstTransactionObjectHash(t *testin
 
 	detector := evm_bounds.NewEvmReceiptsLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -300,12 +309,12 @@ func TestEvmReceiptsLowerBoundDetectorStopsAtGapBelowRecentWindow(t *testing.T) 
 
 	detector := fastEvm(evm_bounds.NewEvmReceiptsLowerBoundDetector("id", evmChain(), time.Second, connector))
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ReceiptsBound: bound, protocol.LogsBound: bound}, boundsByType(result))
 
 	// the next cycle does not re-confirm a stale bound either
-	second, err := detector.DetectLowerBound(context.Background())
+	second, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, bound, second[0].Bound)
 }
@@ -317,7 +326,7 @@ func TestEvmReceiptsLowerBoundDetectorTreatsEmptyBlocksAsNoEvidence(t *testing.T
 
 	detector := fastEvm(evm_bounds.NewEvmReceiptsLowerBoundDetector("id", evmChain(), time.Second, connector))
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ReceiptsBound: 1, protocol.LogsBound: 1}, boundsByType(result))
 }
@@ -361,8 +370,8 @@ func receiptsByBlock(head int64, empty, hasReceipts func(int64) bool) *mocks.Con
 	return connector
 }
 
-// Block detection (plain variant) stays stable across repeated runs: the second detection reuses
-// the cached bound as the left edge of its range and still reports 1.
+// Block detection (plain variant) stays stable across repeated runs: the second detection starts
+// from the bound in use as the left edge of its range and still reports 1.
 func TestEvmBlockLowerBoundDetectorStableAcrossRuns(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	expectLatest(connector, "0x3")
@@ -371,19 +380,52 @@ func TestEvmBlockLowerBoundDetectorStableAcrossRuns(t *testing.T) {
 
 	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	first, err := detector.DetectLowerBound(context.Background())
+	first, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
-	second, err := detector.DetectLowerBound(context.Background())
+	require.NotEmpty(t, first)
+	second, err := detector.DetectLowerBound(context.Background(), inUse(first))
 	require.NoError(t, err)
 
-	require.NotEmpty(t, first)
 	require.NotEmpty(t, second)
 	assert.Equal(t, int64(1), first[0].Bound)
 	assert.Equal(t, int64(1), second[0].Bound)
 }
 
-// The offset variant (Tx detector) confirms a previously found bound with a single probe.
-func TestEvmTxLowerBoundDetectorReusesCachedBoundWithSingleProbe(t *testing.T) {
+// Blocks at [0x10, 0x40) and from 0x80. A request failed at 0x60, so the bound in use is 0x61: the
+// detector splits there, finds no block at 0x60 and searches only above it.
+func TestEvmBlockLowerBoundDetectorSplitsAtBoundInUse(t *testing.T) {
+	hasBlock := func(height int64) bool { return (height >= 0x10 && height < 0x40) || height >= 0x80 }
+	connector := mocks.NewConnectorMock()
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(matchEvmRequest("eth_blockNumber"))).
+		Return(evmOK(`"0x100"`))
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(func(r protocol.RequestHolder) bool {
+			height, ok := evmBlockHeight(r)
+			return ok && hasBlock(height)
+		})).
+		Return(evmOK(`{"number":"0x1","transactions":[]}`))
+	connector.
+		On("SendRequest", mock.Anything, mock.MatchedBy(func(r protocol.RequestHolder) bool {
+			height, ok := evmBlockHeight(r)
+			return ok && !hasBlock(height)
+		})).
+		Return(evmOK(`null`))
+	detector := evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector)
+
+	fromStart, err := detector.DetectLowerBound(context.Background(), nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(0x10), fromStart[0].Bound, "a search from the start lands below the hole")
+
+	live := protocol.NewLowerBoundData(0x61, 1, protocol.BlockBound)
+	live.Kind = protocol.LowerBoundLive
+	retested, err := detector.DetectLowerBound(context.Background(), inUse([]protocol.LowerBoundData{live}))
+	require.NoError(t, err)
+	assert.Equal(t, int64(0x80), retested[0].Bound)
+}
+
+// The offset variant (Tx detector) confirms the bound in use with a single probe.
+func TestEvmTxLowerBoundDetectorConfirmsBoundInUseWithSingleProbe(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	expectLatest(connector, "0x3")
 	connector.
@@ -397,12 +439,12 @@ func TestEvmTxLowerBoundDetectorReusesCachedBoundWithSingleProbe(t *testing.T) {
 
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	first, err := detector.DetectLowerBound(context.Background())
+	first, err := detector.DetectLowerBound(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), first[0].Bound)
 
 	expectLatest(connector, "0x4")
-	second, err := detector.DetectLowerBound(context.Background())
+	second, err := detector.DetectLowerBound(context.Background(), inUse(first))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), second[0].Bound)
 }
@@ -421,7 +463,7 @@ func TestEvmTxLowerBoundDetectorParsesLiveBlockAndTransactionShapes(t *testing.T
 
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -443,7 +485,7 @@ func TestEvmReceiptsLowerBoundDetectorParsesObjectTransactionsAndReceiptShape(t 
 
 	detector := evm_bounds.NewEvmReceiptsLowerBoundDetector("id", evmChain(), time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -452,7 +494,7 @@ func TestEvmReceiptsLowerBoundDetectorParsesObjectTransactionsAndReceiptShape(t 
 }
 
 // A persistent (unclassified) error is now treated as "no data, search higher"; on a tall chain
-// where nothing is ever confirmed, the convergence guard fails detection so the cached bound is kept.
+// where nothing is ever confirmed, the convergence guard fails detection so the bound in use is kept.
 func TestEvmLowerBoundDetectorFailsWhenEverythingErrorsOnTallChain(t *testing.T) {
 	connector := mocks.NewConnectorMock()
 	expectLatest(connector, "0x64") // 100
@@ -463,7 +505,7 @@ func TestEvmLowerBoundDetectorFailsWhenEverythingErrorsOnTallChain(t *testing.T)
 
 	detector := fastEvm(evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector))
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	assert.Error(t, err)
 	assert.Nil(t, result)
@@ -484,7 +526,7 @@ func TestEvmLowerBoundDetectorRetriesTransientErrors(t *testing.T) {
 
 	detector := fastEvm(evm_bounds.NewEvmBlockLowerBoundDetector("id", evmChain(), time.Second, connector))
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)
@@ -505,7 +547,7 @@ func TestEvmTxLowerBoundDetectorShortCircuitsOnGoldBound(t *testing.T) {
 	chain := evmChainWithGold(&chains.GoldLowerBound{Block: 46147, Hash: goldTxHash}, nil)
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", chain, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, result, 1)
@@ -524,7 +566,7 @@ func TestEvmReceiptsLowerBoundDetectorShortCircuitsOnGoldBound(t *testing.T) {
 	chain := evmChainWithGold(nil, &chains.GoldLowerBound{Block: 46147, Hash: goldTxHash})
 	detector := evm_bounds.NewEvmReceiptsLowerBoundDetector("id", chain, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, map[protocol.LowerBoundType]int64{protocol.ReceiptsBound: 1, protocol.LogsBound: 1}, boundsByType(result))
@@ -552,7 +594,7 @@ func TestEvmTxLowerBoundDetectorFallsBackWhenGoldBoundMissing(t *testing.T) {
 	chain := evmChainWithGold(&chains.GoldLowerBound{Block: 46147, Hash: goldTxHash}, nil)
 	detector := evm_bounds.NewEvmTxLowerBoundDetector("id", chain, time.Second, connector)
 
-	result, err := detector.DetectLowerBound(context.Background())
+	result, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, result)

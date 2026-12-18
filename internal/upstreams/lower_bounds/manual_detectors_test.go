@@ -32,7 +32,7 @@ func (h *fakeHead) GetCurrentBlock() protocol.Block {
 func withDetection(manual map[protocol.LowerBoundType]lower_bounds.ManualBound, head lower_bounds.HeadSource) *lower_bounds.GenericLowerBoundProcessor {
 	epoch := mocks.NewLowerBoundDetectorMock()
 	epoch.On("SupportedTypes").Return([]protocol.LowerBoundType{protocol.EpochBound})
-	epoch.On("DetectLowerBound", mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
+	epoch.On("DetectLowerBound", mock.Anything, mock.Anything).Return([]protocol.LowerBoundData(nil), nil).Maybe()
 	epoch.On("Period").Return(time.Hour).Maybe()
 	ctx := context.Background()
 	detected := lower_bounds.NewGenericLowerBoundProcessorWithDelay(ctx, "up-1", 0, time.Millisecond, []lower_bounds.LowerBoundDetector{epoch})
@@ -42,7 +42,7 @@ func withDetection(manual map[protocol.LowerBoundType]lower_bounds.ManualBound, 
 func TestFixedBoundDetectorReportsItsValueNow(t *testing.T) {
 	detector := lower_bounds.NewFixedBoundDetector(protocol.StateBound, 5_000)
 
-	bounds, err := detector.DetectLowerBound(context.Background())
+	bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 	require.NoError(t, err)
 	require.Len(t, bounds, 1)
@@ -72,7 +72,7 @@ func TestHeadBoundDetector(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			detector := lower_bounds.NewHeadBoundDetector(tt.boundType, tt.offset, newFakeHead(tt.height, tt.slot))
 
-			bounds, err := detector.DetectLowerBound(context.Background())
+			bounds, err := detector.DetectLowerBound(context.Background(), nil)
 
 			require.NoError(t, err)
 			got := make([]int64, 0, len(bounds))

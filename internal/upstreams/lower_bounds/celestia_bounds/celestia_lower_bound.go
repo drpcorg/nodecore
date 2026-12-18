@@ -49,7 +49,7 @@ func NewCelestiaLowerBoundDetector(
 	}
 }
 
-func (c *CelestiaLowerBoundDetector) DetectLowerBound(ctx context.Context) ([]protocol.LowerBoundData, error) {
+func (c *CelestiaLowerBoundDetector) DetectLowerBound(ctx context.Context, _ protocol.CurrentLowerBounds) ([]protocol.LowerBoundData, error) {
 	retryPolicy := retrypolicy.NewBuilder[int64]().
 		WithMaxAttempts(celestiaRetryAttempts).
 		WithDelay(celestiaRetryDelay).
