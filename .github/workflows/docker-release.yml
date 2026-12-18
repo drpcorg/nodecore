@@ -19,10 +19,11 @@ env:
 permissions:
   contents: read
 
-# Releases are never cancelled: a new run waits for the running one. The
+# Releases are never cancelled. One group per tag (or dispatched ref), so a
+# release can neither cancel nor replace the pending run of another tag. The
 # group name must differ from the groups of the called workflows.
 concurrency:
-  group: docker-release-caller
+  group: docker-release-caller-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
