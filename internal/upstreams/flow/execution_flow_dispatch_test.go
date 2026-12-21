@@ -236,3 +236,15 @@ func TestCreateRequestProcessorSkipCacheKeepsIntegrity(t *testing.T) {
 
 	assert.IsType(t, &IntegrityRequestProcessor{}, exec.createRequestProcessor(dispatchRequestWith("eth_blockNumber", protocol.ConfigOverrides{SkipCache: true})))
 }
+
+func TestCreateRequestProcessorLocalMethods(t *testing.T) {
+	exec := dispatchExec(config.DefaultMode)
+
+	for _, method := range []string{"eth_chainId", "net_peerCount", "eth_syncing", "web3_sha3", "eth_unsubscribe"} {
+		assert.IsType(t, &LocalRequestProcessor{}, exec.createRequestProcessor(dispatchRequest(method)), method)
+	}
+	// rpc_modules is local for dproxy, nodecore has no handler and forwards it
+	cacheProc, ok := exec.createRequestProcessor(dispatchRequest("rpc_modules")).(*CacheRequestProcessor)
+	require.True(t, ok)
+	assert.IsType(t, &UnaryRequestProcessor{}, cacheProc.delegate)
+}
