@@ -245,9 +245,10 @@ func (u *UpstreamConfig) setDefaults(grpcAuth *GrpcAuthConfig) {
 	if u.FailsafeConfig == nil {
 		u.FailsafeConfig = &FailsafeConfig{}
 	}
-	if u.FailsafeConfig.RetryConfig != nil {
-		u.FailsafeConfig.RetryConfig.setDefaults()
+	if u.FailsafeConfig.RetryConfig == nil {
+		u.FailsafeConfig.RetryConfig = &RetryConfig{}
 	}
+	u.FailsafeConfig.RetryConfig.setDefaults()
 	if u.FailsafeConfig.HedgeConfig != nil {
 		u.FailsafeConfig.HedgeConfig.setDefaults()
 	}
