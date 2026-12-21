@@ -241,7 +241,7 @@ func sendUnaryRequest(
 		upstream.UpdateLowerBound(lowerBound)
 	}
 	if truncatesLogs(specName, request.Method(), response) {
-		go upstream.BanMethodPermanently(request.Method())
+		go upstream.BanMethod(request.Method(), true)
 		response = protocol.NewPartialFailure(request, protocol.ServerErrorWithCause(fmt.Errorf("upstream %s truncates transaction logs", upstream.GetId())))
 	}
 	return &protocol.ResponseHolderWrapper{

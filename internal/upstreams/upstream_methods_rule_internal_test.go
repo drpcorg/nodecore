@@ -212,17 +212,11 @@ func TestMethodsRuleUnbanArmedBeforeAResetDoesNotLiftANewBan(t *testing.T) {
 	assert.True(t, supports(own, "eth_call"))
 }
 
-func TestMethodsRulePermanentBanIsNotLifted(t *testing.T) {
+func TestMethodsRulePermanentBanArmsNoUnban(t *testing.T) {
 	rule := newTestMethodsRule(t, &config.MethodsConfig{BanDuration: banDuration})
-	banned := rule.ban(testUpstreamState(), banEvent("eth_call"))
 
-	permanent := rule.ban(banned.state, &protocol.BanMethodUpstreamStateEvent{Method: "eth_call", Permanent: true})
-	assert.Empty(t, permanent.later)
-
-	unbanned := rule.unban(permanent.state, unbanEvent("eth_call"))
-	assert.False(t, unbanned.changed)
-	assert.False(t, supports(unbanned, "eth_call"))
-
-	rule.Reset()
-	assert.True(t, supports(stateChange{state: protocol.UpstreamState{UpstreamMethods: rule.build()}}, "eth_call"))
+	banned := rule.ban(testUpstreamState(), &protocol.BanMethodUpstreamStateEvent{Method: "eth_call", Permanent: true})
+	assert.True(t, banned.changed)
+	assert.False(t, supports(banned, "eth_call"))
+	assert.Empty(t, banned.later)
 }

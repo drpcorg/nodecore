@@ -124,7 +124,7 @@ func TestGenericUpstreamBanMethod_BansAndUnbansMethod(t *testing.T) {
 	expectedInitialState.Status = protocol.Available
 	assertUpstreamStateMatches(t, expectedInitialState, upstream.GetUpstreamState())
 
-	upstream.BanMethod("eth_call")
+	upstream.BanMethod("eth_call", false)
 
 	event := nextUpstreamEvent(t, sub)
 	expectedBannedState := protocol.DefaultUpstreamState(

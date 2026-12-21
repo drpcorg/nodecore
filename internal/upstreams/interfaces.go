@@ -100,6 +100,5 @@ type Upstream interface {
 	UpdateHeadLag(lag int64)
 	UpdateBlock(block protocol.Block, blockType protocol.BlockType)
 	UpdateLowerBound(data protocol.LowerBoundData)
-	BanMethod(method string)
-	BanMethodPermanently(method string)
+	BanMethod(method string, permanent bool)
 }
