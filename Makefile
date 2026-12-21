@@ -68,6 +68,20 @@ test-e2e: build-e2e-images
 build: generate-networks
 	go build -ldflags "$(LDFLAGS)" -o $(PWD)/nodecore cmd/nodecore/main.go
 
+# Binaries for the GitHub release, cross-compiled from any host (no macOS
+# machine needed), with the same flags as the Docker image: static (no cgo, so
+# no glibc version or musl dependency), -trimpath, stripped.
+RELEASE_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+.PHONY: build-release
+build-release: generate-networks
+	@for p in $(RELEASE_PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; out=dist/nodecore-$$os-$$arch; \
+		echo "building $$out"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+			-ldflags "-s -w $(LDFLAGS)" -o $$out ./cmd/nodecore || exit 1; \
+	done
+
 .PHONY: setup
 setup:
 	go mod tidy
