@@ -277,6 +277,10 @@ func (u *GenericUpstream) BanMethod(method string) {
 	u.state.emit(&protocol.BanMethodUpstreamStateEvent{Method: method})
 }
 
+func (u *GenericUpstream) BanMethodPermanently(method string) {
+	u.state.emit(&protocol.BanMethodUpstreamStateEvent{Method: method, Permanent: true})
+}
+
 func (u *GenericUpstream) GetConnector(connectorType specs.ApiConnectorType) connectors.ApiConnector {
 	connector, _ := lo.Find(u.apiConnectors, func(item connectors.ApiConnector) bool {
 		return item.GetType() == connectorType

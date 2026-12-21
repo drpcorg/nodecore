@@ -198,7 +198,8 @@ func sendUnaryRequest(
 	zerolog.Ctx(ctx).Debug().Msgf("sending a request %s to upstream %s", request.Method(), upstream.GetId())
 
 	upstreamRequest := request
-	translator := getMethodTranslator(chains.GetMethodSpecNameByChain(upstream.GetChain()), request.Method())
+	specName := chains.GetMethodSpecNameByChain(upstream.GetChain())
+	translator := getMethodTranslator(specName, request.Method())
 	if translator != nil {
 		translated, err := translator.TranslateRequest(ctx, request)
 		if err != nil {
@@ -238,6 +239,10 @@ func sendUnaryRequest(
 	finalizationBlockType, finalizationBlock := responseFinalizationMetadata(upstreamState, requestBlockTagMetadata(parsedParam))
 	if lowerBound, ok := liveLowerBoundFromPrunedError(request.Method(), parsedParam, response, upstream.GetCurrentHeadHeight()); ok {
 		upstream.UpdateLowerBound(lowerBound)
+	}
+	if truncatesLogs(specName, request.Method(), response) {
+		go upstream.BanMethodPermanently(request.Method())
+		response = protocol.NewPartialFailure(request, protocol.ServerErrorWithCause(fmt.Errorf("upstream %s truncates transaction logs", upstream.GetId())))
 	}
 	return &protocol.ResponseHolderWrapper{
 		RequestId:             request.Id(),

@@ -22,6 +22,7 @@ type methodsRule struct {
 	// They stay separate sets: an unban - which fires on a timer - must restore only what a
 	// ban took away, never a method the node structurally lacks.
 	banned      mapset.Set[string]
+	permanent   mapset.Set[string]
 	unsupported mapset.Set[string]
 
 	// generation counts the resets. An unban is a timer that nothing can cancel, so it
@@ -44,6 +45,7 @@ func newMethodsRule(
 		config:         methodsConfig,
 		connectorTypes: connectorTypes,
 		banned:         mapset.NewThreadUnsafeSet[string](),
+		permanent:      mapset.NewThreadUnsafeSet[string](),
 		unsupported:    mapset.NewThreadUnsafeSet[string](),
 	}
 }
@@ -53,6 +55,7 @@ func newMethodsRule(
 // the same method made after the reset.
 func (m *methodsRule) Reset() {
 	m.banned = mapset.NewThreadUnsafeSet[string]()
+	m.permanent = mapset.NewThreadUnsafeSet[string]()
 	m.unsupported = mapset.NewThreadUnsafeSet[string]()
 	m.generation++
 }
@@ -63,23 +66,30 @@ func (m *methodsRule) ban(state protocol.UpstreamState, event *protocol.BanMetho
 	// enabled, fire a pointless unban later, and re-arm on the next failure. This sits on a
 	// per-request path - MethodBanHook fires for every failing response - so it must stay
 	// cheap and silent.
-	if m.banned.ContainsOne(event.Method) || m.forceEnabled(event.Method) {
+	if m.permanent.ContainsOne(event.Method) || m.forceEnabled(event.Method) {
 		return stateUnchanged(state)
 	}
-	log.Warn().Msgf("the method %s has been banned on upstream %s", event.Method, m.upstreamId)
+	if event.Permanent {
+		m.permanent.Add(event.Method)
+	} else if m.banned.ContainsOne(event.Method) {
+		return stateUnchanged(state)
+	}
+	log.Warn().Msgf("the method %s has been banned on upstream %s, permanently: %t", event.Method, m.upstreamId, event.Permanent)
 	m.banned.Add(event.Method)
 	state.UpstreamMethods = m.build()
 
 	change := stateChanged(state)
-	change.later = []delayedEvent{{
-		after: m.config.BanDuration,
-		event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method, Generation: m.generation},
-	}}
+	if !event.Permanent {
+		change.later = []delayedEvent{{
+			after: m.config.BanDuration,
+			event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method, Generation: m.generation},
+		}}
+	}
 	return change
 }
 
 func (m *methodsRule) unban(state protocol.UpstreamState, event *protocol.UnbanMethodUpstreamStateEvent) stateChange {
-	if event.Generation != m.generation || !m.banned.ContainsOne(event.Method) {
+	if event.Generation != m.generation || !m.banned.ContainsOne(event.Method) || m.permanent.ContainsOne(event.Method) {
 		return stateUnchanged(state)
 	}
 	log.Warn().Msgf("the method %s has been unbanned on upstream %s", event.Method, m.upstreamId)

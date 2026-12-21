@@ -285,3 +285,39 @@ func TestUnaryRequestProcessorSkipsWithoutConfiguredPolicies(t *testing.T) {
 	assert.Equal(t, "id1", wrapper.UpstreamId)
 	assert.False(t, wrapper.Response.HasError())
 }
+
+func TestUnaryRequestProcessorRetriesPastTruncatedSolanaLogs(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+	supervisor := mocks.NewUpstreamSupervisorMock()
+	strategy := mocks.NewMockStrategy()
+	truncating := mocks.NewConnectorMockWithType(specs.JsonRpcConnector)
+	full := mocks.NewConnectorMockWithType(specs.JsonRpcConnector)
+	request := protocol.NewUpstreamJsonRpcRequest("223", protocol.JsonRpcRequestBody{Id: []byte(`1`), Method: "getTransaction"}, false, "solana")
+
+	supervisor.On("GetExecutor").Return(retryExecutor())
+	supervisor.On("GetUpstream", "id1").Return(solanaUpstream("id1", truncating))
+	supervisor.On("GetUpstream", "id2").Return(solanaUpstream("id2", full))
+	strategy.On("SelectUpstream", request).Return("id1", nil).Once()
+	strategy.On("SelectUpstream", request).Return("id2", nil).Once()
+	truncating.On("SendRequest", mock.Anything, request).
+		Return(protocol.NewSimpleHttpUpstreamResponse("223", []byte(`{"meta":{"logMessages":["Program log: a","Log truncated","Program log: b"]}}`), protocol.JsonRpc))
+	full.On("SendRequest", mock.Anything, request).
+		Return(protocol.NewSimpleHttpUpstreamResponse("223", []byte(`{"meta":{"logMessages":["Program log: a","Program log: b"]}}`), protocol.JsonRpc))
+
+	response := flow.NewUnaryRequestProcessor(chains.SOLANA, supervisor).ProcessRequest(context.Background(), strategy, request)
+
+	wrapper := response.(*flow.UnaryResponse).ResponseWrapper
+	assert.Equal(t, "id2", wrapper.UpstreamId)
+	assert.False(t, wrapper.Response.HasError())
+}
+
+func solanaUpstream(id string, connector connectors.ApiConnector) *upstreams.GenericUpstream {
+	return upstreams.NewGenericUpstreamWithParams(upstreams.GenericUpstreamParams{
+		Id:         id,
+		Chain:      chains.SOLANA,
+		Connectors: []connectors.ApiConnector{connector},
+		Config:     &config.Upstream{Id: id, PollInterval: 10 * time.Millisecond, Options: &chains.Options{InternalTimeout: 5 * time.Second}},
+		Index:      "00012",
+		State:      protocol.DefaultUpstreamState(mocks.NewMethodsMock(), mapset.NewThreadUnsafeSet[protocol.Cap](), "00012", nil, nil),
+	})
+}

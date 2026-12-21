@@ -7,6 +7,7 @@ import (
 
 	"github.com/drpcorg/nodecore/internal/protocol"
 	"github.com/drpcorg/nodecore/internal/signature"
+	"github.com/drpcorg/nodecore/internal/upstreams/flow"
 	"github.com/drpcorg/nodecore/pkg/chains"
 	"github.com/drpcorg/public/pkg/dshackle"
 )
@@ -33,7 +34,7 @@ func (a jsonRpcNativeCallAdapter) BuildRequest(
 	if err != nil {
 		return nil, withNoUpstreamId(a.ErrorItem(item.GetId(), protocol.ClientError(err), nil))
 	}
-	if chunkSize > 0 {
+	if chunkSize > 0 && !flow.InspectsSolanaLogs(chain.MethodSpec, item.GetMethod()) {
 		return protocol.NewStreamUpstreamJsonRpcRequest(requestID, body, chain.MethodSpec, selectors...), nil
 	}
 	return protocol.NewUpstreamJsonRpcRequest(requestID, body, false, chain.MethodSpec, selectors...), nil
