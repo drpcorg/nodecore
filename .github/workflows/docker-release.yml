@@ -62,11 +62,8 @@ jobs:
           name: nodecore-binaries
           path: ./release-assets
 
-      - name: Prepare release assets
-        run: |
-          # Artifacts do not keep the executable bit.
-          chmod +x ./release-assets/nodecore-*
-          ls -la ./release-assets/
+      - name: List release assets
+        run: ls -la ./release-assets/
 
       - name: Upload release assets
         env:
