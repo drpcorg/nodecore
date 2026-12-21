@@ -30,16 +30,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The go version is intentionally NOT part of the matrix: it would end up in
-  # the check name (build (ubuntu-latest, 1.26.0)), and the required status
-  # contexts in the main ruleset break on every version bump. GO_VERSION env
-  # (fed by the workflow_call input) is the single source instead.
+  # One job builds every release platform. Go cross-compiles (no cgo), so the
+  # macOS binaries need no macOS runner, and the check name stays "build"
+  # whatever the platform list or the Go version: the required status
+  # contexts in the main ruleset never break on a bump. GO_VERSION env (fed by
+  # the workflow_call input) is the single source of the Go version.
   build:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +48,7 @@ jobs:
         uses: ./.github/actions/setup-go-project
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-key-suffix: "build-${{ matrix.os }}"
+          cache-key-suffix: "build"
 
       - name: Get version metadata
         id: version_meta
@@ -68,11 +66,34 @@ jobs:
         env:
           VERSION: ${{ steps.version_meta.outputs.version }}
           GIT_SHA: ${{ steps.version_meta.outputs.sha }}
-        run: make build VERSION="$VERSION" GIT_SHA="$GIT_SHA"
+        run: make build-release VERSION="$VERSION" GIT_SHA="$GIT_SHA"
+
+      # Each binary must be built for the OS and CPU its file name says, and
+      # statically (no cgo): a released nodecore-darwin-amd64 once turned out
+      # to be an arm64 binary, and the linux one needed glibc 2.34.
+      - name: Verify binaries
+        run: |
+          set -euo pipefail
+          for bin in dist/nodecore-*; do
+            platform="${bin#dist/nodecore-}"
+            want_os="${platform%-*}"
+            want_arch="${platform#*-}"
+            info="$(go version -m "$bin")"
+            got_os="$(awk '$2 ~ /^GOOS=/ {sub("GOOS=", "", $2); print $2}' <<< "$info")"
+            got_arch="$(awk '$2 ~ /^GOARCH=/ {sub("GOARCH=", "", $2); print $2}' <<< "$info")"
+            got_cgo="$(awk '$2 ~ /^CGO_ENABLED=/ {sub("CGO_ENABLED=", "", $2); print $2}' <<< "$info")"
+            echo "$bin: GOOS=$got_os GOARCH=$got_arch CGO_ENABLED=$got_cgo"
+            if [ "$got_os" != "$want_os" ] || [ "$got_arch" != "$want_arch" ] || [ "$got_cgo" != "0" ]; then
+              echo "::error::$bin is $got_os/$got_arch with CGO_ENABLED=$got_cgo, expected $want_os/$want_arch with CGO_ENABLED=0"
+              exit 1
+            fi
+          done
+          file dist/nodecore-*
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nodecore-${{ matrix.os }}-${{ env.GO_VERSION }}-${{ steps.version_meta.outputs.sha }}
-          path: nodecore
+          name: nodecore-binaries
+          path: dist/nodecore-*
+          if-no-files-found: error
           retention-days: 7
