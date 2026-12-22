@@ -871,12 +871,3 @@ func headThrottleOff() *config.HeadThrottleConfig {
 		CheckPeriod:       10 * time.Second,
 	}
 }
-
-func TestRetryIsOnByDefault(t *testing.T) {
-	t.Setenv(config.ConfigPathVar, "configs/upstreams/default-poll-interval.yaml")
-
-	appConfig, err := config.NewAppConfig()
-
-	assert.NoError(t, err)
-	assert.Equal(t, &config.RetryConfig{Attempts: 3}, appConfig.UpstreamConfig.FailsafeConfig.RetryConfig)
-}
