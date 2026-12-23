@@ -150,6 +150,9 @@ matching logs while still sharing the one upstream source.
   an upstream that answered one is not asked again for that block.
 - A block whose logs cannot be fetched is skipped (counted, not fatal); the source ends only when no
   upstream passes the feed's filter any more.
+- Each `eth_getLogs` and `eth_getBlockByHash` the source sends is limited to 60 seconds, whatever
+  the connector's `response-timeout`. A request that reaches the limit is treated as an error
+  from that upstream.
 
 ### newPendingTransactions
 
@@ -164,7 +167,8 @@ A synthetic, drpc-specific method with no node-backed equivalent — it is alway
 to the same shared pending-hash source as `newPendingTransactions`, then **enriches** each hash by
 calling `eth_getTransactionByHash` across available upstreams (first non-null wins) and emits the full
 transaction object. Hashes whose transaction has already been mined or dropped resolve to null and are
-skipped — this is normal, not an error.
+skipped — this is normal, not an error. Each `eth_getTransactionByHash` is limited to 60 seconds,
+whatever the connector's `response-timeout`.
 
 > **⚠️ `drpc_pendingTransactions` ignores `enable-new-pending-transactions`.** Because it reuses the
 > shared pending-hash source, a client subscribing to `drpc_pendingTransactions` opens

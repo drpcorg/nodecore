@@ -29,9 +29,8 @@ The 60s wait for response headers is listed for completeness. It stays as it is 
 
 ## Goals
 
-1. One config value starts an instance whose HTTP and gRPC connectors put no time limit of their
-   own on an upstream request. The caller's deadline is then the only thing that ends a slow
-   request.
+1. One config value starts an instance whose HTTP and gRPC connectors put no response timeout of
+   their own on an upstream request. The caller's deadline is then what ends a slow response.
 2. That covers the response timeout of both connectors: the whole HTTP exchange and the gRPC
    unary call.
 3. `default` and `strict` behave exactly as today, unless the new gRPC setting is used.
@@ -163,8 +162,9 @@ that has none:
 `ApiConnectorConfig.ResponseTimeout()` is the one accessor, for every connector. It replaces
 `HttpResponseTimeout()`, which is removed; there is no gRPC-specific twin. It returns the value
 of the `http` group when set, otherwise that of the `grpc` group when set, otherwise
-`DefaultResponseTimeout`. The last case is only a config built by hand that never went through
-`setDefaults`, which then behaves like `default` mode.
+`DefaultResponseTimeout`. The last case is a config built by hand that never went through
+`setDefaults`, which then behaves like `default` mode, and a WebSocket connector, which has no
+such setting and does not use the value.
 
 `DefaultHttpResponseTimeout` is renamed `DefaultResponseTimeout`: it is the 60s default of both
 transports.
@@ -204,7 +204,7 @@ For a connector with no explicit `response-timeout`, HTTP or gRPC:
 | Request | `default` / `strict` | `provider` |
 |---|---|---|
 | `NativeCall` or gRPC ingress call with deadline D | ends at min(D, 60s) | ends at D |
-| The same without a deadline | 60s | no limit; ends when the client leaves |
+| The same without a deadline | 60s | no response timeout; the 60s header wait of an HTTP connector still applies, otherwise it ends when the client leaves |
 | HTTP ingress request (carries no deadline) | 60s | no response timeout; the 60s header wait of an HTTP connector still applies, otherwise it ends when the client leaves |
 | Internal request | its own `internal-timeout` | the same |
 
@@ -270,8 +270,8 @@ internal request must be sent with a context that has a timeout.** Nothing enfor
 
 `docs/nodecore/05-upstream-config.md`:
 
-- the mode list and the `mode` section get `provider`: what it is (`strict` with no request
-  timeout in the HTTP and gRPC connectors) and whom it is for, in general terms: an instance whose
+- the mode list and the `mode` section get `provider`: what it is (`strict` with no default
+  `response-timeout` in the HTTP and gRPC connectors) and whom it is for, in general terms: an instance whose
   caller sets a deadline on every call and must be the one to decide how long a request may run;
 - one sentence that `provider` uses the `strict` fallback for every mode-dependent default, rather
   than a third column or an edit at every "Mode-dependent default" line;
@@ -282,8 +282,10 @@ internal request must be sent with a context that has a timeout.** Nothing enfor
   what it caps, that streams are outside it, `0s`, the mode-dependent default;
 - the `grpc` connector paragraph: unary calls are capped by `settings.grpc.response-timeout`
   instead of a fixed 60s;
-- a short note of the two things an operator gives up: a deadline-less client request is unbounded,
-  and a hung node is not cut at 60s.
+- a short note of what an operator gives up: a response that has started and then stalls is not
+  cut at 60s and retried, so a deadline-less client request can wait on it until the client
+  leaves; over HTTP a node that never starts answering is still cut at 60s;
+- the limit of the subscription sources' own requests, here and in `13-subscriptions.md`.
 
 `docs/nodecore/16-dshackle-migration.md`: the converter writes `provider`; the places that say
 `strict` about the converted config follow.
@@ -314,6 +316,8 @@ on in `provider` too.
   a deadline-less call arrives with one; with `response-timeout` at `0` it arrives with none; a
   caller's deadline arrives in both; an explicit `response-timeout` arrives as that value.
 - Converter: the output has `mode: provider` and passes the converter's own validation.
+- Subscription sources: each of the three fetches reaches the connector with a deadline of 60
+  seconds though the context it runs on has none.
 
 ## Left to the builder
 

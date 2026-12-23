@@ -83,7 +83,7 @@ const (
 	DefaultMode UpstreamMode = "default"
 	StrictMode  UpstreamMode = "strict"
 	// ProviderMode is the strict profile for an instance whose caller sets the deadline of
-	// every call: the HTTP and gRPC connectors put no time limit of their own on a request.
+	// every call: an HTTP or gRPC connector that sets no response-timeout has none.
 	ProviderMode UpstreamMode = "provider"
 )
 
@@ -97,13 +97,13 @@ func (u UpstreamMode) Validate() error {
 }
 
 // IsStrict reports whether the mode uses the strict profile. The provider mode does: it
-// differs from strict only in the connectors' request timeouts.
+// differs from strict only in the default response-timeout of the connectors.
 func (u UpstreamMode) IsStrict() bool {
 	return u == StrictMode || u == ProviderMode
 }
 
-// IsProvider reports whether the connectors must leave the time limit of a request to the
-// caller.
+// IsProvider reports whether a connector that sets no response-timeout gets none, so that
+// the caller's deadline bounds a slow response.
 func (u UpstreamMode) IsProvider() bool {
 	return u == ProviderMode
 }
@@ -498,9 +498,10 @@ func isHttpConnectorType(connectorType specs.ApiConnectorType) bool {
 // ResponseTimeout is the connector's own budget for one upstream request, 0 meaning none. It
 // is the same question for every transport and reads the response-timeout of whichever
 // settings group carries one: validation rejects a group that does not match the connector's
-// transport, and setDefaults fills the matching one, so a loaded config always has exactly
-// one. Only a config built by hand, which never went through setDefaults, falls back to the
-// default here.
+// transport, and setDefaults fills the matching one, so an HTTP or gRPC connector of a loaded
+// config always has exactly one. The fallback to the default is for a config built by hand,
+// which never went through setDefaults, and for a websocket connector, which has no such
+// setting and does not use the value.
 func (a *ApiConnectorConfig) ResponseTimeout() time.Duration {
 	if a == nil || a.Settings == nil {
 		return DefaultResponseTimeout

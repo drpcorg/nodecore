@@ -310,8 +310,8 @@ func enrichTestSetup(t *testing.T, sendResult protocol.ResponseHolder) (upstream
 	return chSup, upSup
 }
 
-// A lookup that a node never finishes must not hold one of the enrichment slots for good: the
-// eth_getTransactionByHash broadcast carries its own deadline.
+// A lookup that a node never finishes must not hold one of the enrichment slots for good: each
+// eth_getTransactionByHash of the broadcast carries its own deadline.
 func TestEnrichPendingTxBoundsItsRequests(t *testing.T) {
 	specs_utils.LoadMethodSpecs()
 	chSup := test_utils.CreateChainSupervisor()

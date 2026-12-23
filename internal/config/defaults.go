@@ -278,7 +278,7 @@ func (u *UpstreamConfig) setDefaults(grpcAuth *GrpcAuthConfig) {
 
 // setDefaults gives a connector that sets no response-timeout the one of the upstream mode,
 // written into the settings group of the connector's own transport: DefaultResponseTimeout,
-// or none in the provider mode, where the caller's deadline alone ends a slow request. An
+// or none in the provider mode, where the caller's deadline bounds a slow response. An
 // explicit value is kept, and so is a group of another transport that the file set by
 // mistake - validation rejects it. A connector without such a setting (websocket) is left
 // alone.
