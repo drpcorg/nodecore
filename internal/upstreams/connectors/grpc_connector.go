@@ -33,10 +33,17 @@ import (
 // path is bytes-only: request and response messages pass through a raw codec
 // and are never parsed.
 type GrpcConnector struct {
-	endpoint       string
-	upstreamId     string
-	conn           *grpc.ClientConn
-	connectorType  specs.ApiConnectorType
+	endpoint      string
+	upstreamId    string
+	conn          *grpc.ClientConn
+	connectorType specs.ApiConnectorType
+	// requestTimeout caps every unary call; 0 means no cap. It is the
+	// connector's response-timeout (settings.grpc.response-timeout, see
+	// config.DefaultResponseTimeout). A context deadline can only tighten down
+	// the chain, so probes (internalTimeout) and clients with their own gRPC
+	// deadlines are unaffected - the cap only bounds callers with no deadline
+	// at all. It propagates to the node as grpc-timeout, so the upstream can
+	// abort server-side work early.
 	requestTimeout time.Duration
 	// maxResponseBytes caps one received message (a unary reply or one stream
 	// frame); settings.grpc.max-response-size, see DefaultGrpcMaxResponseBytes.
@@ -69,13 +76,6 @@ var grpcRequestMetadataDeny = mapset.NewThreadUnsafeSet(
 )
 
 const (
-	// grpcRequestTimeout caps every unary call, mirroring the HTTP connector's
-	// 60s client timeout. A context deadline can only tighten down the chain,
-	// so probes (internalTimeout) and clients with their own gRPC deadlines
-	// are unaffected - the cap only bounds callers with no deadline at all.
-	// It propagates to the node as grpc-timeout, so the upstream can abort
-	// server-side work early.
-	grpcRequestTimeout = 60 * time.Second
 	// grpcStreamBufferSize absorbs short consumer hiccups; the send is blocking
 	// beyond it (see Subscribe).
 	grpcStreamBufferSize = 16
@@ -154,7 +154,7 @@ func NewGrpcConnectorWithClientConn(conn *grpc.ClientConn, connectorConfig *conf
 		upstreamId:             upstreamId,
 		conn:                   conn,
 		connectorType:          connectorType,
-		requestTimeout:         grpcRequestTimeout,
+		requestTimeout:         connectorConfig.ResponseTimeout(),
 		maxResponseBytes:       connectorConfig.GrpcMaxResponseBytes(),
 		additionalMetadata:     lowercaseKeys(connectorConfig.Headers),
 		deniedResponseMetadata: buildDeniedGrpcResponseMetadata(connectorConfig.ResponseHeaderDeny),
@@ -167,11 +167,15 @@ func (g *GrpcConnector) SendRequest(ctx context.Context, request protocol.Reques
 		return clientFailure(request, fmt.Errorf("error parsing a request body: %v", err))
 	}
 
-	// cap the call; the parent can only be tightened, never extended, so
-	// probe timeouts and client deadlines stay in force
+	// cap the call unless the connector has no cap; the parent can only be
+	// tightened, never extended, so probe timeouts and client deadlines stay
+	// in force
 	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, g.requestTimeout)
-	defer cancel()
+	if g.requestTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, g.requestTimeout)
+		defer cancel()
+	}
 	ctx = g.outgoingMetadataContext(ctx, request)
 
 	var respMsg rawGrpcMessage

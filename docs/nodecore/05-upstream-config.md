@@ -115,7 +115,7 @@ upstream-config:
 
 It brings together:
 
-1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. See [mode](#mode) below.
+1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. `provider` is `strict` with no request timeout of its own in the HTTP and gRPC connectors. See [mode](#mode) below.
 2. Integrity (`integrity`) - Guarantees that methods like `eth_blockNumber` and `eth_getBlockByNumber` never return stale data. When enabled, nodecore validates responses against the current head and retries with the highest-synced upstream if needed.
 3. Failsafe configuration (`failsafe-config`) - Global resilience settings: retries (attempts, backoff, max delay, jitter), hedging (duplicate a slow request after a delay, with a cap on parallel hedges), and a per-request `timeout` budget.
 4. Chain defaults (`chain-defaults`) - Per-chain operational defaults: poll interval, validation toggles, and detector toggles. See [Validators and labels](#validators-and-labels) below.
@@ -155,7 +155,22 @@ The high-fidelity profile. nodecore tracks upstream state as aggressively as it 
 
 This mode is the right choice when upstreams are self-hosted or unmetered, when you need accurate label-based routing (e.g. archive vs. full nodes), or when always-current data matters more than minimising upstream traffic.
 
+### `mode: provider`
+
+`strict` in everything - the same head connector choice, validators, detectors and defaults - with one difference: the HTTP and gRPC connectors put no time limit of their own on an upstream request.
+
+- **No default `response-timeout`.** A connector that does not set [`response-timeout`](#connector-settings) has none, where the other modes give it `60s`. That holds for the `http` group and for the `grpc` group.
+- **An explicit `response-timeout` still applies.** A value written on a connector bounds its requests in this mode as in any other.
+- **The wait for response headers is as in every mode.** An HTTP connector gives a node 60 seconds to start answering; this mode lifts the limit on how long the whole answer may take, not that one.
+- **Probes are unaffected.** Head polls, validators and detectors are bounded by `internal-timeout` in every mode.
+
+This mode is for an instance whose caller sets a deadline on every call and must be the one to decide how long a request may run. A request that legitimately takes longer than a minute is then not cut by the instance before the caller's deadline.
+
+What it gives up: a client request that carries no deadline has no time limit at all and ends only when the client disconnects, and a node that hangs on a request is no longer cut after 60 seconds and retried on another upstream. Hedging still applies.
+
 ### Per-mode defaults at a glance
+
+`provider` uses the `strict` fallback for every row below, and wherever this document gives a mode-dependent default.
 
 | Field | `default` mode fallback | `strict` mode fallback |
 |---|---|---|
@@ -722,7 +737,7 @@ Supported connector types:
 - `tendermint` - the Tendermint/CometBFT consensus RPC (port `26657` by convention) used by every Cosmos SDK chain. This is the one connector that speaks **two wire shapes at once**: CometBFT serves the same method set as JSON-RPC on `POST /` and as URI calls on `GET /<method>?<args>`, so a client may reach `status` either as `{"method":"status"}` or as `GET /status` and nodecore forwards the request in whichever shape it arrived.
 - `websocket` - WebSocket-based JSON-RPC. Required for subscriptions and certain streaming requests (e.g. `eth_subscribe`). Also valid on a Cosmos SDK chain with an EVM module, where it carries the EVM subscriptions. On Celestia it is the DA node's websocket: `header.Subscribe` and `blob.Subscribe` in the go-jsonrpc channel dialect the node speaks (`xrpc.ch.val` events, `xrpc.cancel` to cancel, `xrpc.ch.close` when a channel ends), and as `head-connector` it drives the head through `header.Subscribe` instead of polling `header.LocalHead`
 - `rest` - REST endpoints. Used by chains whose canonical API is REST-shaped (e.g. Algorand, TRON, Aptos, Cosmos SDK chains, and the Ethereum/Gnosis Beacon Chain). TRON additionally exposes an Ethereum-compatible `json-rpc` surface; you can configure either or both connectors on a TRON upstream — `rest` reaches `/wallet/*` (full node) and `/walletsolidity/*` (confirmed mirror), `json-rpc` reaches `/jsonrpc`, and the same node's gRPC API is reachable through `grpc` (`protocol.Wallet`) plus `grpc-additional` (`protocol.WalletSolidity`). Aptos upstreams use `rest` exclusively, serving the fullnode `/v1/*` API. On Cosmos SDK chains `rest` is the LCD / gRPC-gateway API (port `1317` by convention, `/cosmos/*`, `/cosmwasm/*`, `/ibc/*`)
-- `grpc` - native gRPC endpoints (declared by spec on a per-chain basis; currently Sui's `sui.rpc.v2`, the Cosmos SDK gRPC API - the `cosmos.*`, `ibc.*` and `cosmwasm.*` query services, port `9090` by convention - and java-tron's `protocol.Wallet` on TRON). The URL scheme selects transport security: `grpc://host:port` is plaintext, anything else (`grpcs://`, `https://`) is TLS with the system roots or the connector's `ca`. `headers` are sent as per-call gRPC metadata; `response-header-deny` filters response *metadata* (the reserved `grpc-*` family and `content-type` are always stripped). One long-lived HTTP/2 connection per connector with client keepalives; unary calls are capped at 60s (a caller's own tighter deadline always wins and propagates to the node as `grpc-timeout`), server streams live as long as the client's call. A single received message (a unary reply or one stream frame) is capped by [`settings.grpc.max-response-size`](#connector-settings), `512MB` by default. For gRPC-native chains this can be the upstream's **only** connector — it then drives head, health, chain validation, labels and lower bounds. On a cosmos upstream that mixes `grpc` with `tendermint`/`rest`, the probe connector follows the upstream `mode`: `default` prefers the simpler connector for probes, `strict` prefers gRPC — which drops the tendermint-only peers probe and trades the free `earliest_block_height` bound for a binary search. Unary and server-streaming methods are supported; the head can be driven by a head subscription or by polling (`head-mode`). Client-facing gRPC traffic enters through the [gRPC chain ingress](14-grpc-ingress.md)
+- `grpc` - native gRPC endpoints (declared by spec on a per-chain basis; currently Sui's `sui.rpc.v2`, the Cosmos SDK gRPC API - the `cosmos.*`, `ibc.*` and `cosmwasm.*` query services, port `9090` by convention - and java-tron's `protocol.Wallet` on TRON). The URL scheme selects transport security: `grpc://host:port` is plaintext, anything else (`grpcs://`, `https://`) is TLS with the system roots or the connector's `ca`. `headers` are sent as per-call gRPC metadata; `response-header-deny` filters response *metadata* (the reserved `grpc-*` family and `content-type` are always stripped). One long-lived HTTP/2 connection per connector with client keepalives; unary calls are capped by [`settings.grpc.response-timeout`](#connector-settings), `60s` by default (a caller's own tighter deadline always wins and propagates to the node as `grpc-timeout`), server streams live as long as the client's call. A single received message (a unary reply or one stream frame) is capped by [`settings.grpc.max-response-size`](#connector-settings), `512MB` by default. For gRPC-native chains this can be the upstream's **only** connector — it then drives head, health, chain validation, labels and lower bounds. On a cosmos upstream that mixes `grpc` with `tendermint`/`rest`, the probe connector follows the upstream `mode`: `default` prefers the simpler connector for probes, `strict` prefers gRPC — which drops the tendermint-only peers probe and trades the free `earliest_block_height` bound for a binary search. Unary and server-streaming methods are supported; the head can be driven by a head subscription or by polling (`head-mode`). Client-facing gRPC traffic enters through the [gRPC chain ingress](14-grpc-ingress.md)
 - `rest-indexer` - a **self-contained indexer REST API** running next to the node API (e.g. the TON v3 indexer). This is a plain type: it may be an upstream's only connector (a standalone indexer upstream with its own head/health/bounds) or sit alongside the node-API connector on one upstream; see [TON deployment modes](#ton-deployment-modes)
 - `rest-additional` - REST endpoints that augment a chain whose primary transport is something else (e.g. Hyperliquid). This is an *additional* connector: it cannot work standalone at all - an upstream cannot consist of only `rest-additional` connectors, at least one plain connector (`json-rpc` / `tendermint` / `rest` / `grpc` / `websocket` / `rest-indexer`) must also be configured
 - `grpc-additional` - a **second gRPC endpoint of the same upstream**, the gRPC twin of `rest-additional`. java-tron is the case: `protocol.Wallet` is served on the full-node gRPC port (`50051`) and `protocol.WalletSolidity` (confirmed data only) on the solidity port (`50061`), with no URL path to tell them apart, so each port is its own connector - `grpc` for the full node, `grpc-additional` for the solidity port. Same URL-scheme/TLS/`ca`/`headers` handling as `grpc`. An *additional* connector: an upstream cannot consist of only `grpc-additional` connectors, and it is never the head or probe connector
@@ -737,7 +752,7 @@ Each connector may carry a `settings` block of per-transport tuning. Settings ar
 
 `http` applies to the connectors backed by an HTTP client: `json-rpc`, `tendermint`, `rest`, `rest-indexer` and `rest-additional`.
 
-  * `response-timeout` - Total budget for one upstream HTTP exchange: connecting, waiting for headers **and streaming the whole body**. A response whose body cannot be delivered within it is cut. `0s` disables the client-side budget entirely: the caller's deadline (the gRPC/HTTP request context) is then the only thing that ends a stuck or slow exchange, which is what large streamed responses such as beacon `/validators` need. It does not change the transport-level timeouts for dialing and response headers. Must carry a unit (`120s`, `0s`). **_Default_**: `60s`
+  * `response-timeout` - Total budget for one upstream HTTP exchange: connecting, waiting for headers **and streaming the whole body**. A response whose body cannot be delivered within it is cut. `0s` disables the client-side budget entirely: the caller's deadline (the gRPC/HTTP request context) is then the only thing that ends a stuck or slow exchange, which is what large streamed responses such as beacon `/validators` need. It does not change the transport-level timeouts for dialing and response headers. Must carry a unit (`120s`, `0s`). **_Default_**: `60s` in `default` and `strict` mode, none in [`provider`](#mode-provider) mode
 
 ```yaml
 upstreams:
@@ -755,6 +770,7 @@ upstreams:
 `grpc` applies to the `grpc` and `grpc-additional` connectors.
 
   * `max-response-size` - The largest single message the connector accepts from the node: a unary reply, or one frame of a server stream. A larger message fails the call with `RESOURCE_EXHAUSTED`. The default lifts grpc-go's own 4MB cap, which large responses easily exceed. The same size format as [`max-request-size`](02-server-config.md#request-limits): a positive integer followed by `KB` or `MB`, binary units. At most `2047MB`: nodecore's own gRPC servers can't send a larger message on to the client. **_Default_**: `512MB`
+  * `response-timeout` - The cap on one unary call of the connector. A call that does not finish within it ends with `DEADLINE_EXCEEDED`. A caller's own tighter deadline always wins. Server streams are outside it: they live as long as the client's call. `0s` removes the cap, and the caller's deadline is then the only thing that ends a slow call. Must carry a unit (`120s`, `0s`). **_Default_**: `60s` in `default` and `strict` mode, none in `provider` mode
 
 ```yaml
 upstreams:
@@ -766,6 +782,7 @@ upstreams:
         settings:
           grpc:
             max-response-size: 1024MB
+            response-timeout: 120s
 ```
 
 Every upstream must also track its head (latest block / finalization state). The connector used for head tracking is selected as follows:
@@ -773,7 +790,7 @@ Every upstream must also track its head (latest block / finalization state). The
 - If `head-connector` is set explicitly, that type is used
 - Otherwise nodecore picks the best connector available on the upstream, where "best" depends on [`mode`](#mode):
   - `mode: default` - prefers the simplest type, in order `json-rpc` → `tendermint` → `rest` → `grpc` → `websocket`
-  - `mode: strict` - prefers the most capable type, in reverse order `websocket` → `grpc` → `rest` → `tendermint` → `json-rpc`
+  - `mode: strict` and `mode: provider` - prefer the most capable type, in reverse order `websocket` → `grpc` → `rest` → `tendermint` → `json-rpc`
 
 `rest-additional` and `grpc-additional` connectors are never chosen as the head connector.
 

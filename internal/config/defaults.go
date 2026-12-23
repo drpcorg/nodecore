@@ -276,6 +276,42 @@ func (u *UpstreamConfig) setDefaults(grpcAuth *GrpcAuthConfig) {
 	u.CompatibleClients.setDefaults(u.Mode)
 }
 
+// setDefaults gives a connector that sets no response-timeout the one of the upstream mode,
+// written into the settings group of the connector's own transport: DefaultResponseTimeout,
+// or none in the provider mode, where the caller's deadline alone ends a slow request. An
+// explicit value is kept, and so is a group of another transport that the file set by
+// mistake - validation rejects it. A connector without such a setting (websocket) is left
+// alone.
+func (a *ApiConnectorConfig) setDefaults(upstreamMode UpstreamMode) {
+	responseTimeout := DefaultResponseTimeout
+	if upstreamMode.IsProvider() {
+		responseTimeout = 0
+	}
+	connectorType := a.GetApiConnectorType()
+	switch {
+	case isHttpConnectorType(connectorType):
+		if a.Settings == nil {
+			a.Settings = &ConnectorSettings{}
+		}
+		if a.Settings.Http == nil {
+			a.Settings.Http = &HttpConnectorSettings{}
+		}
+		if a.Settings.Http.ResponseTimeout == nil {
+			a.Settings.Http.ResponseTimeout = new(responseTimeout)
+		}
+	case specs.IsGrpcApiConnectorType(connectorType):
+		if a.Settings == nil {
+			a.Settings = &ConnectorSettings{}
+		}
+		if a.Settings.Grpc == nil {
+			a.Settings.Grpc = &GrpcConnectorSettings{}
+		}
+		if a.Settings.Grpc.ResponseTimeout == nil {
+			a.Settings.Grpc.ResponseTimeout = new(responseTimeout)
+		}
+	}
+}
+
 func (i *IntegrityConfig) setDefaults(upstreamMode UpstreamMode) {
 	if upstreamMode.IsStrict() {
 		if i.Enabled {
@@ -356,6 +392,11 @@ func (u *Upstream) setDefaults(defaults *ChainDefaults, upstreamMode UpstreamMod
 			pollInterval = defaults.PollInterval
 		}
 		u.PollInterval = pollInterval
+	}
+	for _, connector := range u.Connectors {
+		if connector != nil {
+			connector.setDefaults(upstreamMode)
+		}
 	}
 	u.translateDeprecatedArchiveOption()
 	u.setHasGrpcLabel()

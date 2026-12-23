@@ -245,6 +245,7 @@ func TestReadFullConfig(t *testing.T) {
 								"trace-header",
 								"test",
 							},
+							Settings: defaultHttpSettings(),
 						},
 						{
 							Type: specs.WebsocketConnector.String(),
@@ -301,8 +302,9 @@ func TestReadFullConfig(t *testing.T) {
 					},
 					Connectors: []*config.ApiConnectorConfig{
 						{
-							Type: specs.RestConnector.String(),
-							Url:  "https://test.com",
+							Type:     specs.RestConnector.String(),
+							Url:      "https://test.com",
+							Settings: defaultHttpSettings(),
 						},
 						{
 							Type: specs.GrpcConnector.String(),
@@ -310,6 +312,7 @@ func TestReadFullConfig(t *testing.T) {
 							Headers: map[string]string{
 								"key": "value",
 							},
+							Settings: defaultGrpcSettings(),
 						},
 					},
 					Options: &chains.Options{

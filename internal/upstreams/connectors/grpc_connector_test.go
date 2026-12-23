@@ -568,3 +568,76 @@ func TestGrpcConnectorUnsubscribeIsANoOp(t *testing.T) {
 	connector := startGrpcStreamConnector(t, &config.ApiConnectorConfig{Url: "grpc://bufnet"}, func(grpc.ServerStream) error { return nil })
 	connector.Unsubscribe("anything")
 }
+
+// The handler sees the deadline the connector put on the call: the cap, the caller's own
+// deadline, or none at all.
+func TestGrpcConnectorUnaryResponseTimeout(t *testing.T) {
+	explicit := 5 * time.Second
+	none := time.Duration(0)
+	grpcTimeout := func(d *time.Duration) *config.ConnectorSettings {
+		return &config.ConnectorSettings{Grpc: &config.GrpcConnectorSettings{ResponseTimeout: d}}
+	}
+	tests := []struct {
+		name          string
+		conf          *config.ApiConnectorConfig
+		callerTimeout time.Duration
+		wantAtMost    time.Duration // 0: the call must carry no deadline
+	}{
+		{"no settings", &config.ApiConnectorConfig{Url: "grpc://bufnet"}, 0, 60 * time.Second},
+		{"explicit setting", &config.ApiConnectorConfig{Url: "grpc://bufnet", Settings: grpcTimeout(&explicit)}, 0, explicit},
+		{"explicit zero", &config.ApiConnectorConfig{Url: "grpc://bufnet", Settings: grpcTimeout(&none)}, 0, 0},
+		{"explicit zero, caller deadline", &config.ApiConnectorConfig{Url: "grpc://bufnet", Settings: grpcTimeout(&none)}, 2 * time.Second, 2 * time.Second},
+		{"no settings, tighter caller deadline", &config.ApiConnectorConfig{Url: "grpc://bufnet"}, 2 * time.Second, 2 * time.Second},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var hasDeadline bool
+			var remaining time.Duration
+			stub := &authServerStub{handler: func(ctx context.Context, _ *dshackle.AuthRequest) (*dshackle.AuthResponse, error) {
+				var deadline time.Time
+				deadline, hasDeadline = ctx.Deadline()
+				remaining = time.Until(deadline)
+				return &dshackle.AuthResponse{}, nil
+			}}
+			connector := startGrpcConnector(t, test.conf, stub)
+
+			ctx := t.Context()
+			if test.callerTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.callerTimeout)
+				defer cancel()
+			}
+			response := connector.SendRequest(ctx, grpcAuthRequest(t, "t", nil))
+
+			require.False(t, response.HasError(), "unexpected error: %v", response.GetError())
+			if test.wantAtMost == 0 {
+				assert.False(t, hasDeadline)
+				return
+			}
+			require.True(t, hasDeadline)
+			assert.LessOrEqual(t, remaining, test.wantAtMost)
+			assert.Greater(t, remaining, test.wantAtMost/2)
+		})
+	}
+}
+
+// With no cap the caller's context is the only thing that ends a call, and its end is reported
+// as the caller's, not as an upstream error.
+func TestGrpcConnectorWithoutRequestTimeoutEndsWithTheCaller(t *testing.T) {
+	stub := &authServerStub{handler: func(ctx context.Context, _ *dshackle.AuthRequest) (*dshackle.AuthResponse, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	none := time.Duration(0)
+	connector := startGrpcConnector(t, &config.ApiConnectorConfig{
+		Url:      "grpc://bufnet",
+		Settings: &config.ConnectorSettings{Grpc: &config.GrpcConnectorSettings{ResponseTimeout: &none}},
+	}, stub)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	response := connector.SendRequest(ctx, grpcAuthRequest(t, "t", nil))
+
+	require.True(t, response.HasError())
+	assert.Equal(t, protocol.CtxErrorCode, response.GetError().Code)
+}

@@ -22,7 +22,7 @@ func TestConvertFullFixture(t *testing.T) {
 	require.NoError(t, err)
 	want, _ := os.ReadFile("testdata/full/nodecore.yml")
 	assert.Equal(t, string(want), string(data))
-	strictDecode(t, data)
+	assert.Equal(t, config.ProviderMode, strictDecode(t, data).UpstreamConfig.Mode)
 
 	var out strings.Builder
 	res.report.write(&out, res.converted, res.total, "nodecore.yml")

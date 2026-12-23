@@ -82,20 +82,30 @@ type UpstreamMode string
 const (
 	DefaultMode UpstreamMode = "default"
 	StrictMode  UpstreamMode = "strict"
+	// ProviderMode is the strict profile for an instance whose caller sets the deadline of
+	// every call: the HTTP and gRPC connectors put no time limit of their own on a request.
+	ProviderMode UpstreamMode = "provider"
 )
 
 func (u UpstreamMode) Validate() error {
 	switch u {
-	case DefaultMode, StrictMode:
+	case DefaultMode, StrictMode, ProviderMode:
 	default:
 		return fmt.Errorf("invalid upstream mode: %s", u)
 	}
 	return nil
 }
 
-// IsStrict reports whether the mode is the strict profile.
+// IsStrict reports whether the mode uses the strict profile. The provider mode does: it
+// differs from strict only in the connectors' request timeouts.
 func (u UpstreamMode) IsStrict() bool {
-	return u == StrictMode
+	return u == StrictMode || u == ProviderMode
+}
+
+// IsProvider reports whether the connectors must leave the time limit of a request to the
+// caller.
+func (u UpstreamMode) IsProvider() bool {
+	return u == ProviderMode
 }
 
 func (u *UpstreamConfig) GetDispatchOptions(chainName string) DispatchOptions {
@@ -274,8 +284,9 @@ func (u *Upstream) GetHeadApiConnectorType() specs.ApiConnectorType {
 type sortConnectorFunc func([]*ApiConnectorConfig) specs.ApiConnectorType
 
 var sortConnectorsFunc = map[UpstreamMode]sortConnectorFunc{
-	DefaultMode: simplestConnector,
-	StrictMode:  mostCapableConnector,
+	DefaultMode:  simplestConnector,
+	StrictMode:   mostCapableConnector,
+	ProviderMode: mostCapableConnector,
 }
 
 func (u *Upstream) GetBestConnector(upstreamMode UpstreamMode) specs.ApiConnectorType {
@@ -434,7 +445,11 @@ type ApiConnectorConfig struct {
 	Settings *ConnectorSettings `yaml:"settings,omitempty"`
 }
 
-const DefaultHttpResponseTimeout = 60 * time.Second
+// DefaultResponseTimeout is the budget of one upstream request - the whole exchange of an
+// HTTP connector, one unary call of a gRPC one - that a connector without a response-timeout
+// gets when the config is defaulted, in every mode but provider. See
+// ApiConnectorConfig.setDefaults.
+const DefaultResponseTimeout = 60 * time.Second
 
 // ConnectorSettings groups per-connector tuning by the transport it applies to, so that
 // settings for different connector kinds can be added without widening
@@ -463,6 +478,9 @@ type GrpcConnectorSettings struct {
 	// MaxResponseSize caps one response message the connector receives - a unary reply
 	// or one frame of a server stream. A size string such as "64MB" or "512KB".
 	MaxResponseSize string `yaml:"max-response-size,omitempty"`
+	// ResponseTimeout caps one unary call; 0 removes the cap. Server streams are outside
+	// it: they live as long as the client's call.
+	ResponseTimeout *time.Duration `yaml:"response-timeout,omitempty"`
 }
 
 var httpConnectorTypes = []specs.ApiConnectorType{
@@ -476,11 +494,24 @@ var httpConnectorTypes = []specs.ApiConnectorType{
 func isHttpConnectorType(connectorType specs.ApiConnectorType) bool {
 	return slices.Contains(httpConnectorTypes, connectorType)
 }
-func (a *ApiConnectorConfig) HttpResponseTimeout() time.Duration {
-	if a == nil || a.Settings == nil || a.Settings.Http == nil || a.Settings.Http.ResponseTimeout == nil {
-		return DefaultHttpResponseTimeout
+
+// ResponseTimeout is the connector's own budget for one upstream request, 0 meaning none. It
+// is the same question for every transport and reads the response-timeout of whichever
+// settings group carries one: validation rejects a group that does not match the connector's
+// transport, and setDefaults fills the matching one, so a loaded config always has exactly
+// one. Only a config built by hand, which never went through setDefaults, falls back to the
+// default here.
+func (a *ApiConnectorConfig) ResponseTimeout() time.Duration {
+	if a == nil || a.Settings == nil {
+		return DefaultResponseTimeout
 	}
-	return *a.Settings.Http.ResponseTimeout
+	if a.Settings.Http != nil && a.Settings.Http.ResponseTimeout != nil {
+		return *a.Settings.Http.ResponseTimeout
+	}
+	if a.Settings.Grpc != nil && a.Settings.Grpc.ResponseTimeout != nil {
+		return *a.Settings.Grpc.ResponseTimeout
+	}
+	return DefaultResponseTimeout
 }
 
 // GrpcMaxResponseBytes is the grpc connector's receive cap in bytes.
@@ -521,6 +552,9 @@ func (s *ConnectorSettings) validate(connectorName string, connectorType specs.A
 }
 
 func (g *GrpcConnectorSettings) validate() error {
+	if g.ResponseTimeout != nil && *g.ResponseTimeout < 0 {
+		return errors.New("grpc response timeout can't be less than 0")
+	}
 	if g.MaxResponseSize == "" {
 		return nil
 	}
