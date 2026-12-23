@@ -151,8 +151,9 @@ matching logs while still sharing the one upstream source.
 - A block whose logs cannot be fetched is skipped (counted, not fatal); the source ends only when no
   upstream passes the feed's filter any more.
 - Each `eth_getLogs` and `eth_getBlockByHash` the source sends is limited to 60 seconds, whatever
-  the connector's `response-timeout`. A request that reaches the limit is treated as an error
-  from that upstream.
+  the connector's `response-timeout`. When a request reaches the limit, the source moves on to the
+  next upstream. The request is recorded as cancelled, so it does not count as an error in the
+  upstream's statistics.
 
 ### newPendingTransactions
 
