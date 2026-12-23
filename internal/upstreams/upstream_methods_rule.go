@@ -58,6 +58,7 @@ func (m *methodsRule) Reset() {
 }
 
 // ban takes a method away for BanDuration: it asks to get the unban back after that long.
+// A permanent ban asks for no unban, so only a reset lifts it.
 func (m *methodsRule) ban(state protocol.UpstreamState, event *protocol.BanMethodUpstreamStateEvent) stateChange {
 	// A ban the config enables away is not worth recording: it would leave the method
 	// enabled, fire a pointless unban later, and re-arm on the next failure. This sits on a
@@ -71,10 +72,12 @@ func (m *methodsRule) ban(state protocol.UpstreamState, event *protocol.BanMetho
 	state.UpstreamMethods = m.build()
 
 	change := stateChanged(state)
-	change.later = []delayedEvent{{
-		after: m.config.BanDuration,
-		event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method, Generation: m.generation},
-	}}
+	if !event.Permanent {
+		change.later = []delayedEvent{{
+			after: m.config.BanDuration,
+			event: &protocol.UnbanMethodUpstreamStateEvent{Method: event.Method, Generation: m.generation},
+		}}
+	}
 	return change
 }
 

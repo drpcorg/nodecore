@@ -273,8 +273,8 @@ func (u *GenericUpstream) UpdateHeadLag(lag int64) {
 	u.state.emit(&protocol.HeadLagUpstreamStateEvent{Lag: lag})
 }
 
-func (u *GenericUpstream) BanMethod(method string) {
-	u.state.emit(&protocol.BanMethodUpstreamStateEvent{Method: method})
+func (u *GenericUpstream) BanMethod(method string, permanent bool) {
+	u.state.emit(&protocol.BanMethodUpstreamStateEvent{Method: method, Permanent: permanent})
 }
 
 func (u *GenericUpstream) GetConnector(connectorType specs.ApiConnectorType) connectors.ApiConnector {

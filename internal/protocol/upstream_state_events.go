@@ -55,7 +55,8 @@ type CapsUpstreamStateEvent struct {
 }
 
 type BanMethodUpstreamStateEvent struct {
-	Method string
+	Method    string
+	Permanent bool
 }
 
 type UnbanMethodUpstreamStateEvent struct {
