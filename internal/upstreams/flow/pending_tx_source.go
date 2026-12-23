@@ -35,6 +35,11 @@ const (
 	// hash waits on every upstream replying null), so a serial drain cannot keep up
 	// with a busy mempool
 	pendingEnrichConcurrency = 32
+	// pendingTxRequestTimeout bounds one eth_getTransactionByHash of an enrichment.
+	// The source runs on the engine's context, which is only ever cancelled, and a
+	// connector may have no response timeout of its own, so without it a lookup that
+	// a node never finishes would hold its enrichment slot for good.
+	pendingTxRequestTimeout = 60 * time.Second
 )
 
 // upstreamSub bundles a per-upstream pending subscription with the connector that
@@ -349,7 +354,9 @@ func enrichPendingTx(
 		}
 		sent++
 		go func(up upstreams.Upstream) {
-			resp, err := sendUnaryRequest(bcastCtx, up, request, parsedParam)
+			callCtx, cancelCall := context.WithTimeout(bcastCtx, pendingTxRequestTimeout)
+			defer cancelCall()
+			resp, err := sendUnaryRequest(callCtx, up, request, parsedParam)
 			if err != nil || resp.Response.HasError() {
 				results <- txResult{}
 				return

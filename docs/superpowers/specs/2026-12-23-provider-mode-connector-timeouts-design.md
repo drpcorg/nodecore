@@ -205,7 +205,7 @@ For a connector with no explicit `response-timeout`, HTTP or gRPC:
 |---|---|---|
 | `NativeCall` or gRPC ingress call with deadline D | ends at min(D, 60s) | ends at D |
 | The same without a deadline | 60s | no limit; ends when the client leaves |
-| HTTP ingress request (carries no deadline) | 60s | no limit; ends when the client leaves |
+| HTTP ingress request (carries no deadline) | 60s | no response timeout; the 60s header wait of an HTTP connector still applies, otherwise it ends when the client leaves |
 | Internal request | its own `internal-timeout` | the same |
 
 ## Internal requests
@@ -222,18 +222,41 @@ a connector.
   `blocks/block_processor.go` `poll`), which are the only callers of `GetLatestBlock`,
   `GetFinalizedBlock` and `GetSafeBlock`.
 
-No internal request relies on the connector's 60s. The rule this leaves behind: **an internal
-request must be sent with a context that has a timeout.** Nothing enforces it in code.
+That check stopped at the client request flow, and it was wrong to: `internal/upstreams/flow`
+also sends requests of its own. Its one send function (`sendUnaryRequest`) has six callers. The
+request processors run on the client's context. The local subscription sources do not: they run
+on the subscription engine's context, which is only ever cancelled, and three fetches relied on
+the connector's 60s.
+
+- `logs_source.go`: `eth_getLogs` for a block, and `eth_getBlockByHash` for a gap in the block
+  stream. A node that stalls in the middle of its answer would hold the source, and every
+  subscriber sharing it, for good.
+- `pending_tx_source.go`: the `eth_getTransactionByHash` broadcast. A lookup that no node
+  finishes would hold one of the enrichment slots for good.
+
+All three now set a timeout of their own, a fixed 60 seconds: the bound they had, in every
+mode. As everywhere else, the code that makes the request creates the context: each attempt of
+the two logs fetches gets `context.WithTimeout(ctx, logsRequestTimeout)`, and each call of the
+broadcast gets `context.WithTimeout(bcastCtx, pendingTxRequestTimeout)`. The constants sit with
+the other tunables of their source. `selectAndSend` and `sendUnaryRequest` are not changed.
+
+With that, no internal request relies on the connector's 60s. The rule this leaves behind: **an
+internal request must be sent with a context that has a timeout.** Nothing enforces it in code.
 
 ## Accepted consequences
 
-- In `provider` mode a client request without a deadline has no time limit.
-- A node that hangs on a request is no longer cut at 60s, so that request is not retried on
-  another upstream after 60s. Hedging is unaffected. The request waits for the caller's deadline.
+- In `provider` mode a client request without a deadline has no response timeout. Over HTTP the
+  60s wait for response headers still ends it when the node never starts answering.
+- A node that starts answering and then stalls (over gRPC: also one that never answers) is no
+  longer cut at 60s, so that request is not retried on another upstream after 60s. Hedging is
+  unaffected. The request waits for the caller's deadline.
 - When the caller's deadline ends such a request, it is recorded as `Cancelled`
   (`protocol.GetRespKindFromResponse`), which is not counted in the upstream's error statistics.
   Today the connector's own cut is a retryable upstream error and is counted. Noted here, not
-  addressed; nobody has decided that it should be.
+  addressed; nobody has decided that it should be. One known exception, older than this change:
+  the deadline also travels to the node, and when the node reports it a moment before the
+  client's context does, the connector records a retryable upstream error. In `provider` mode
+  more requests end by the caller's deadline, so this is met more often.
 - A future internal request written without a timeout would hang for good in `provider` mode,
   where the 60s catches it in the other modes.
 - In `provider` mode, as in every mode, an HTTP node that sends the first byte of its answer

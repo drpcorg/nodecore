@@ -310,6 +310,29 @@ func enrichTestSetup(t *testing.T, sendResult protocol.ResponseHolder) (upstream
 	return chSup, upSup
 }
 
+// A lookup that a node never finishes must not hold one of the enrichment slots for good: the
+// eth_getTransactionByHash broadcast carries its own deadline.
+func TestEnrichPendingTxBoundsItsRequests(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+	chSup := test_utils.CreateChainSupervisor()
+	publishTxUpstream(chSup, "up1")
+	conn := mocks.NewConnectorMock()
+	up := test_utils.TestEvmUpstream(conn, pendingTestUpConfig(), txMethodsMock(), nil)
+	upSup := mocks.NewUpstreamSupervisorMock()
+	upSup.On("GetChainSupervisor", chains.ARBITRUM).Return(chSup)
+	upSup.On("GetUpstream", mock.Anything).Return(up).Maybe()
+
+	var sent context.Context
+	conn.On("SendRequest", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(0).(context.Context) }).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`null`), protocol.JsonRpc))
+
+	tx, _ := enrichPendingTx(context.Background(), upSup, chains.ARBITRUM, chSup, []byte(`"0xaaa"`))
+
+	assert.Nil(t, tx)
+	requireSourceRequestDeadline(t, sent)
+}
+
 func TestEnrichPendingTxReturnsFullTransaction(t *testing.T) {
 	txJSON := []byte(`{"hash":"0xaaa","from":"0x1","nonce":"0x2"}`)
 	chSup, upSup := enrichTestSetup(t, protocol.NewSimpleHttpUpstreamResponse("1", txJSON, protocol.JsonRpc))

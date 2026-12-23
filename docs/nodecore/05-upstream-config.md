@@ -115,7 +115,7 @@ upstream-config:
 
 It brings together:
 
-1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. `provider` is `strict` with no request timeout of its own in the HTTP and gRPC connectors. See [mode](#mode) below.
+1. Mode (`mode`) - Picks the overall operating profile. `default` is the cost-conscious profile: heads are polled lazily over HTTP, most periodic validators are off, and the [integrity](#integrity) feature is the recommended opt-in to compensate for stale reads. `strict` is the high-fidelity profile: heads are tracked over WebSocket when configured (or polled at the chain's block time when only HTTP is available), every validator runs, and `integrity` is forcibly off because real-time tracking makes it redundant. `provider` is `strict` with no default `response-timeout` in the HTTP and gRPC connectors. See [mode](#mode) below.
 2. Integrity (`integrity`) - Guarantees that methods like `eth_blockNumber` and `eth_getBlockByNumber` never return stale data. When enabled, nodecore validates responses against the current head and retries with the highest-synced upstream if needed.
 3. Failsafe configuration (`failsafe-config`) - Global resilience settings: retries (attempts, backoff, max delay, jitter), hedging (duplicate a slow request after a delay, with a cap on parallel hedges), and a per-request `timeout` budget.
 4. Chain defaults (`chain-defaults`) - Per-chain operational defaults: poll interval, validation toggles, and detector toggles. See [Validators and labels](#validators-and-labels) below.
@@ -157,16 +157,16 @@ This mode is the right choice when upstreams are self-hosted or unmetered, when 
 
 ### `mode: provider`
 
-`strict` in everything - the same head connector choice, validators, detectors and defaults - with one difference: the HTTP and gRPC connectors put no time limit of their own on an upstream request.
+`strict` in everything - the same head connector choice, validators, detectors and defaults - with one difference: the HTTP and gRPC connectors have no `response-timeout` unless one is set.
 
 - **No default `response-timeout`.** A connector that does not set [`response-timeout`](#connector-settings) has none, where the other modes give it `60s`. That holds for the `http` group and for the `grpc` group.
 - **An explicit `response-timeout` still applies.** A value written on a connector bounds its requests in this mode as in any other.
 - **The wait for response headers is as in every mode.** An HTTP connector gives a node 60 seconds to start answering; this mode lifts the limit on how long the whole answer may take, not that one.
 - **Probes are unaffected.** Head polls, validators and detectors are bounded by `internal-timeout` in every mode.
 
-This mode is for an instance whose caller sets a deadline on every call and must be the one to decide how long a request may run. A request that legitimately takes longer than a minute is then not cut by the instance before the caller's deadline.
+This mode is for an instance whose caller sets a deadline on every call and must be the one to decide how long a request may run. A request whose answer legitimately takes longer than a minute is then not cut by the instance before the caller's deadline. Over HTTP this holds once the node has started answering: a node that sends nothing for 60 seconds is still cut, as the list above says.
 
-What it gives up: a client request that carries no deadline has no time limit at all and ends only when the client disconnects, and a node that hangs on a request is no longer cut after 60 seconds and retried on another upstream. Hedging still applies.
+What it gives up: a response that has started and then stalls is no longer cut after 60 seconds and retried on another upstream, so a client request that carries no deadline can wait on it until the client disconnects. Over gRPC that is also true of a call the node never answers. Over HTTP a node that never starts answering is still cut after 60 seconds, and that request is retried. Hedging still applies.
 
 ### Per-mode defaults at a glance
 

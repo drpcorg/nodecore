@@ -41,7 +41,7 @@ These values are written regardless of the input:
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| `upstream-config.mode` | `provider` | The profile closest to dshackle: every validator runs and the head is tracked over WebSocket when the upstream has one, as in `strict`. In addition the instance puts no request timeout of its own on an upstream request, so the caller's deadline decides how long a request may run. See [mode](05-upstream-config.md#mode) |
+| `upstream-config.mode` | `provider` | The profile closest to dshackle: every validator runs and the head is tracked over WebSocket when the upstream has one, as in `strict`. In addition the instance sets no response timeout of its own on an upstream request, so the caller's deadline decides how long an answer may take. An HTTP node still has 60 seconds to start answering. See [mode](05-upstream-config.md#mode) |
 | `upstream-config.balancing-strategy` | `base` | See [balancing-strategy](05-upstream-config.md#balancing-strategy) |
 | `server.grpc-port` | dshackle's `port`, or `2449` | nodecore's gRPC server is off unless a port is set |
 | `server.metrics-port` | `monitoring.prometheus.port`, or `8081` | dshackle serves metrics by default, also without a `monitoring` section. Left out when dshackle's metrics are disabled |

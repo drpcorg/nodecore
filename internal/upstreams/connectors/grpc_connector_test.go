@@ -622,9 +622,13 @@ func TestGrpcConnectorUnaryResponseTimeout(t *testing.T) {
 }
 
 // With no cap the caller's context is the only thing that ends a call, and its end is reported
-// as the caller's, not as an upstream error.
+// as the caller's, not as an upstream error. The caller ends the call by cancelling, not with
+// a deadline: a deadline travels to the server too, and the server may report it a moment
+// before the client's context does, which the connector then reads as an upstream timeout.
 func TestGrpcConnectorWithoutRequestTimeoutEndsWithTheCaller(t *testing.T) {
+	started := make(chan struct{})
 	stub := &authServerStub{handler: func(ctx context.Context, _ *dshackle.AuthRequest) (*dshackle.AuthResponse, error) {
+		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
@@ -634,8 +638,12 @@ func TestGrpcConnectorWithoutRequestTimeoutEndsWithTheCaller(t *testing.T) {
 		Settings: &config.ConnectorSettings{Grpc: &config.GrpcConnectorSettings{ResponseTimeout: &none}},
 	}, stub)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
 	response := connector.SendRequest(ctx, grpcAuthRequest(t, "t", nil))
 
 	require.True(t, response.HasError())
