@@ -3,6 +3,7 @@ package flow_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	specs "github.com/drpcorg/public/pkg/methods"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnaryRequestProcessorSubMethodThenError(t *testing.T) {
@@ -247,6 +249,72 @@ func TestUnaryRequestProcessorHedgesSlowUpstream(t *testing.T) {
 
 	assert.Equal(t, "id2", wrapper.UpstreamId)
 	assert.False(t, wrapper.Response.HasError())
+}
+
+// The hedge cancels the attempt that lost, and the cancel must reach its request: a request
+// left running keeps its upstream connection, and the node, busy for an answer nobody reads.
+func TestUnaryRequestProcessorHedgeCancelsTheLosingRequest(t *testing.T) {
+	fixture := newFailsafeFixture(hedgeExecutor(50*time.Millisecond), protocol.ConfigOverrides{})
+	lost := make(chan error, 1)
+	fixture.first.On("SendRequest", mock.Anything, fixture.request).
+		Run(func(args mock.Arguments) {
+			ctx := args.Get(0).(context.Context)
+			select {
+			case <-ctx.Done():
+				lost <- ctx.Err()
+			case <-time.After(time.Second):
+				lost <- nil
+			}
+		}).
+		Return(okReply())
+	fixture.second.On("SendRequest", mock.Anything, fixture.request).Return(okReply())
+
+	wrapper := fixture.process()
+
+	assert.Equal(t, "id2", wrapper.UpstreamId)
+	assert.ErrorIs(t, <-lost, context.Canceled, "the losing request was not cancelled")
+}
+
+// The attempt whose answer is returned must stay alive after the processor has returned: a
+// streamed body is still being read then, on that attempt's context.
+func TestUnaryRequestProcessorKeepsTheReturnedAttemptAlive(t *testing.T) {
+	tests := []struct {
+		name     string
+		executor *resilience.PolicyExecutor[*protocol.ResponseHolderWrapper]
+		slow     bool // the first upstream is slow, so the hedged copy answers
+		expected string
+	}{
+		{name: "no policies", executor: test_utils.CreateExecutor(), expected: "id1"},
+		{name: "hedge that does not fire", executor: hedgeExecutor(time.Second), expected: "id1"},
+		{name: "hedged copy answers", executor: hedgeExecutor(50 * time.Millisecond), slow: true, expected: "id2"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newFailsafeFixture(test.executor, protocol.ConfigOverrides{})
+			sent := map[string]context.Context{}
+			var mu sync.Mutex
+			capture := func(id string) func(mock.Arguments) {
+				return func(args mock.Arguments) {
+					mu.Lock()
+					defer mu.Unlock()
+					sent[id] = args.Get(0).(context.Context)
+				}
+			}
+			first := fixture.first.On("SendRequest", mock.Anything, fixture.request).Run(capture("id1")).Return(okReply())
+			if test.slow {
+				first.After(400 * time.Millisecond)
+			}
+			fixture.second.On("SendRequest", mock.Anything, fixture.request).Run(capture("id2")).Return(okReply()).Maybe()
+
+			wrapper := fixture.process()
+
+			require.Equal(t, test.expected, wrapper.UpstreamId)
+			mu.Lock()
+			defer mu.Unlock()
+			require.NotNil(t, sent[test.expected])
+			assert.NoError(t, sent[test.expected].Err())
+		})
+	}
 }
 
 func TestUnaryRequestProcessorSkipHedgeWaitsForFirst(t *testing.T) {

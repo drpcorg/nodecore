@@ -137,3 +137,44 @@ func TestHttpConnectorResponseTimeoutBoundsTheWaitForHeaders(t *testing.T) {
 		assert.Equal(t, `{"data":["late"]}`, string(body))
 	})
 }
+
+// A streamed response whose body nobody reads - the answer of a hedged request that lost -
+// must not hold its upstream request open: ending the context it was sent on releases it,
+// with no response timeout and without anyone closing the body.
+func TestHttpConnectorReleasesAnUnreadStreamWhenItsContextEnds(t *testing.T) {
+	released := make(chan struct{})
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"data":["`))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			close(released)
+		case <-stop:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(stop) })
+
+	none := time.Duration(0)
+	connector, err := connectors.NewHttpConnector(slowConnectorConfig(srv.URL, &none), specs.RestConnector, "", "test-upstream")
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	response := connector.SendRequest(ctx, protocol.NewStreamUpstreamRestRequest("1", "GET#/slow", nil, nil, ""))
+	require.False(t, response.HasError(), "unexpected error: %v", response.GetError())
+	require.True(t, response.HasStream())
+
+	cancel()
+
+	select {
+	case <-released:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the upstream request stayed open after its context ended")
+	}
+}

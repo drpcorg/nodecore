@@ -139,7 +139,10 @@ func executeUnaryRequest(
 				// removed by a reload between its selection and this attempt
 				return nil, handleErrors(exec, protocol.NoAvailableUpstreamsError())
 			}
-			responseHolder, err := sendUnaryRequest(ctx, upstream, request, parsedParam)
+			// the attempt's own context, a child of ctx: the hedge cancels the attempts
+			// that lost, and that must end their requests. The attempt whose answer is
+			// returned is never cancelled, so its streamed body can still be read
+			responseHolder, err := sendUnaryRequest(exec.Context(), upstream, request, parsedParam)
 			if err != nil {
 				return nil, handleErrors(exec, err)
 			}
