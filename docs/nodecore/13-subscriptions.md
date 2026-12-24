@@ -101,7 +101,7 @@ backward reorgs are tolerated). A flapping head therefore removes that upstream 
 serving until it recovers, while leaving its regular RPC routing untouched. Poll-head EVM upstreams
 and non-EVM chains keep the plain "connected WebSocket ⇒ `WsCap`" behavior. The gate can be turned
 off per chain/upstream with [`disable-liveness-subscription-validation`](05-upstream-config.md)
-(default: mode-dependent — on in `strict` mode, off in `default` mode).
+(default: mode-dependent — on in `strict` and `provider` mode, off in `default` mode).
 
 ## Per-type behavior
 
@@ -150,6 +150,10 @@ matching logs while still sharing the one upstream source.
   an upstream that answered one is not asked again for that block.
 - A block whose logs cannot be fetched is skipped (counted, not fatal); the source ends only when no
   upstream passes the feed's filter any more.
+- Each `eth_getLogs` and `eth_getBlockByHash` the source sends is limited to 60 seconds, whatever
+  the connector's `response-timeout`. When a request reaches the limit, the source moves on to the
+  next upstream. The request is recorded as cancelled, so it does not count as an error in the
+  upstream's statistics.
 
 ### newPendingTransactions
 
@@ -164,7 +168,8 @@ A synthetic, drpc-specific method with no node-backed equivalent — it is alway
 to the same shared pending-hash source as `newPendingTransactions`, then **enriches** each hash by
 calling `eth_getTransactionByHash` across available upstreams (first non-null wins) and emits the full
 transaction object. Hashes whose transaction has already been mined or dropped resolve to null and are
-skipped — this is normal, not an error.
+skipped — this is normal, not an error. Each `eth_getTransactionByHash` is limited to 60 seconds,
+whatever the connector's `response-timeout`.
 
 > **⚠️ `drpc_pendingTransactions` ignores `enable-new-pending-transactions`.** Because it reuses the
 > shared pending-hash source, a client subscribing to `drpc_pendingTransactions` opens

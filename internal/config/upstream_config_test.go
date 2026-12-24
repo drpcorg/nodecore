@@ -89,8 +89,9 @@ func TestSetDefaultPollInterval(t *testing.T) {
 		FailsafeConfig: &config.FailsafeConfig{},
 		Connectors: []*config.ApiConnectorConfig{
 			{
-				Type: specs.JsonRpcConnector.String(),
-				Url:  "https://test.com",
+				Type:     specs.JsonRpcConnector.String(),
+				Url:      "https://test.com",
+				Settings: defaultHttpSettings(),
 			},
 			{
 				Type: specs.WebsocketConnector.String(),
@@ -141,12 +142,14 @@ func TestSetDefaultJsonRpcHeadConnector(t *testing.T) {
 		FailsafeConfig: &config.FailsafeConfig{},
 		Connectors: []*config.ApiConnectorConfig{
 			{
-				Type: specs.JsonRpcConnector.String(),
-				Url:  "https://test.com",
+				Type:     specs.JsonRpcConnector.String(),
+				Url:      "https://test.com",
+				Settings: defaultHttpSettings(),
 			},
 			{
-				Type: specs.RestConnector.String(),
-				Url:  "https://test.com",
+				Type:     specs.RestConnector.String(),
+				Url:      "https://test.com",
+				Settings: defaultHttpSettings(),
 			},
 		},
 		Options: &chains.Options{
@@ -197,8 +200,9 @@ func TestSetDefaultRestHeadConnector(t *testing.T) {
 				Url:  "https://test.com",
 			},
 			{
-				Type: specs.RestConnector.String(),
-				Url:  "https://test.com",
+				Type:     specs.RestConnector.String(),
+				Url:      "https://test.com",
+				Settings: defaultHttpSettings(),
 			},
 		},
 		Options: &chains.Options{
@@ -452,6 +456,45 @@ func TestStrictModeDisablesIntegrity(t *testing.T) {
 	assert.False(t, appConfig.UpstreamConfig.IntegrityConfig.Enabled)
 }
 
+// defaultHttpSettings is what defaulting gives an HTTP connector that sets nothing, in every
+// mode but provider.
+func defaultHttpSettings() *config.ConnectorSettings {
+	return &config.ConnectorSettings{
+		Http: &config.HttpConnectorSettings{ResponseTimeout: new(config.DefaultResponseTimeout)},
+	}
+}
+
+// defaultGrpcSettings is the same for a gRPC connector.
+func defaultGrpcSettings() *config.ConnectorSettings {
+	return &config.ConnectorSettings{
+		Grpc: &config.GrpcConnectorSettings{ResponseTimeout: new(config.DefaultResponseTimeout)},
+	}
+}
+
+func TestProviderModeUsesTheStrictProfile(t *testing.T) {
+	load := func(path string) *config.AppConfig {
+		t.Setenv(config.ConfigPathVar, path)
+		appConfig, err := config.NewAppConfig()
+		require.NoError(t, err)
+		return appConfig
+	}
+	strict := load("configs/upstreams/strict-head-connector.yaml")
+	provider := load("configs/upstreams/provider-head-connector.yaml")
+
+	assert.Equal(t, config.ProviderMode, provider.UpstreamConfig.Mode)
+	strictUp, providerUp := strict.UpstreamConfig.Upstreams[0], provider.UpstreamConfig.Upstreams[0]
+	assert.NotEmpty(t, providerUp.HeadConnector)
+	assert.Equal(t, strictUp.HeadConnector, providerUp.HeadConnector)
+	assert.Equal(t, strictUp.Options, providerUp.Options)
+	assert.Equal(t, strictUp.PollInterval, providerUp.PollInterval)
+	assert.Equal(t, strictUp.HeadThrottle, providerUp.HeadThrottle)
+	assert.Equal(t, strict.UpstreamConfig.IntegrityConfig, provider.UpstreamConfig.IntegrityConfig)
+	assert.Equal(t, strict.UpstreamConfig.CompatibleClients, provider.UpstreamConfig.CompatibleClients)
+	assert.Equal(t,
+		strict.UpstreamConfig.GetDispatchOptions("ethereum"),
+		provider.UpstreamConfig.GetDispatchOptions("ethereum"))
+}
+
 func TestInvalidUpstreamModeThenError(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/invalid-mode.yaml")
 
@@ -485,8 +528,9 @@ func TestSetChainsDefault(t *testing.T) {
 					FailsafeConfig: &config.FailsafeConfig{},
 					Connectors: []*config.ApiConnectorConfig{
 						{
-							Type: specs.JsonRpcConnector.String(),
-							Url:  "https://test.com",
+							Type:     specs.JsonRpcConnector.String(),
+							Url:      "https://test.com",
+							Settings: defaultHttpSettings(),
 						},
 					},
 					Options: &chains.Options{
@@ -757,7 +801,7 @@ func TestInvalidHeadModeThenError(t *testing.T) {
 	assert.ErrorContains(t, err, "error during upstream 'sui-upstream' validation, cause: invalid head-mode 'sometimes', expected 'subscribe' or 'poll'")
 }
 
-// A connector with no settings block keeps the budget the HTTP connector hard-coded before
+// A connector with no settings block is given the budget the HTTP connector hard-coded before
 // the setting existed.
 func TestConnectorSettingsHttpResponseTimeoutDefaultsToSixtySeconds(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/upstream-options-disable-flags.yaml")
@@ -765,9 +809,9 @@ func TestConnectorSettingsHttpResponseTimeoutDefaultsToSixtySeconds(t *testing.T
 	require.NoError(t, err)
 
 	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
-	assert.Nil(t, connector.Settings)
-	assert.Equal(t, config.DefaultHttpResponseTimeout, connector.HttpResponseTimeout())
-	assert.Equal(t, 60*time.Second, config.DefaultHttpResponseTimeout)
+	assert.Equal(t, defaultHttpSettings(), connector.Settings)
+	assert.Equal(t, config.DefaultResponseTimeout, connector.ResponseTimeout())
+	assert.Equal(t, 60*time.Second, config.DefaultResponseTimeout)
 }
 
 func TestConnectorSettingsHttpResponseTimeoutParsed(t *testing.T) {
@@ -780,7 +824,7 @@ func TestConnectorSettingsHttpResponseTimeoutParsed(t *testing.T) {
 	require.NotNil(t, connector.Settings.Http)
 	require.NotNil(t, connector.Settings.Http.ResponseTimeout)
 	assert.Equal(t, 120*time.Second, *connector.Settings.Http.ResponseTimeout)
-	assert.Equal(t, 120*time.Second, connector.HttpResponseTimeout())
+	assert.Equal(t, 120*time.Second, connector.ResponseTimeout())
 }
 
 // An explicit 0 means "no client-side budget; only the caller's context ends a stuck
@@ -795,13 +839,58 @@ func TestConnectorSettingsHttpResponseTimeoutZeroMeansNoTimeout(t *testing.T) {
 	require.NotNil(t, connector.Settings.Http)
 	require.NotNil(t, connector.Settings.Http.ResponseTimeout)
 	assert.Equal(t, time.Duration(0), *connector.Settings.Http.ResponseTimeout)
-	assert.Equal(t, time.Duration(0), connector.HttpResponseTimeout())
+	assert.Equal(t, time.Duration(0), connector.ResponseTimeout())
 }
 
 func TestConnectorSettingsInvalidHttpResponseTimeoutThenError(t *testing.T) {
 	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-invalid-http-response-timeout.yaml")
 	_, err := config.NewAppConfig()
 	assert.ErrorContains(t, err, "error during upstream 'eth-upstream' validation, cause: http response timeout can't be less than 0")
+}
+
+func TestConnectorSettingsGrpcResponseTimeoutParsed(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-grpc-response-timeout.yaml")
+	appConfig, err := config.NewAppConfig()
+	require.NoError(t, err)
+
+	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
+	require.NotNil(t, connector.Settings.Grpc.ResponseTimeout)
+	assert.Equal(t, 120*time.Second, *connector.Settings.Grpc.ResponseTimeout)
+	assert.Equal(t, 120*time.Second, connector.ResponseTimeout())
+}
+
+func TestConnectorSettingsInvalidGrpcResponseTimeoutThenError(t *testing.T) {
+	t.Setenv(config.ConfigPathVar, "configs/upstreams/connector-settings-invalid-grpc-response-timeout.yaml")
+	_, err := config.NewAppConfig()
+	assert.ErrorContains(t, err, "error during upstream 'sui-upstream' validation, cause: grpc response timeout can't be less than 0")
+}
+
+// The mode decides the response-timeout a connector gets when the file sets none: the
+// provider mode gives none at all. A websocket connector has no such setting in any mode.
+func TestDefaultResponseTimeoutFollowsTheMode(t *testing.T) {
+	tests := []struct {
+		path string
+		want time.Duration
+	}{
+		{"configs/upstreams/strict-head-connector.yaml", 60 * time.Second},
+		{"configs/upstreams/provider-head-connector.yaml", 0},
+	}
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			t.Setenv(config.ConfigPathVar, test.path)
+			appConfig, err := config.NewAppConfig()
+			require.NoError(t, err)
+
+			connectors := appConfig.UpstreamConfig.Upstreams[0].Connectors
+			jsonRpc, websocket := connectors[0], connectors[1]
+			require.NotNil(t, jsonRpc.Settings)
+			require.NotNil(t, jsonRpc.Settings.Http)
+			require.NotNil(t, jsonRpc.Settings.Http.ResponseTimeout)
+			assert.Equal(t, test.want, *jsonRpc.Settings.Http.ResponseTimeout)
+			assert.Equal(t, test.want, jsonRpc.ResponseTimeout())
+			assert.Nil(t, websocket.Settings)
+		})
+	}
 }
 
 // http settings on a connector that has no http.Client would be silently ignored, so the
@@ -824,7 +913,7 @@ func TestConnectorSettingsGrpcMaxResponseSizeDefaultsTo512MB(t *testing.T) {
 	require.NoError(t, err)
 
 	connector := appConfig.UpstreamConfig.Upstreams[0].Connectors[0]
-	assert.Nil(t, connector.Settings)
+	assert.Equal(t, defaultGrpcSettings(), connector.Settings)
 	assert.Equal(t, config.DefaultGrpcMaxResponseBytes, connector.GrpcMaxResponseBytes())
 	assert.Equal(t, 512<<20, config.DefaultGrpcMaxResponseBytes)
 }

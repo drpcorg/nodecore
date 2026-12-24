@@ -399,6 +399,65 @@ func TestBlockByHashResolverHonorsSelectors(t *testing.T) {
 	conn.AssertNotCalled(t, "SendRequest", mock.Anything, mock.Anything)
 }
 
+// requireSourceRequestDeadline checks the context a source handed to a connector: the source
+// runs on the engine's context, which is only ever cancelled, so each of its requests needs a
+// deadline of its own (logsRequestTimeout, pendingTxRequestTimeout).
+func requireSourceRequestDeadline(t *testing.T, ctx context.Context) {
+	t.Helper()
+	require.NotNil(t, ctx, "the connector was not called")
+	deadline, ok := ctx.Deadline()
+	require.True(t, ok, "the request reached the connector without a deadline")
+	remaining := time.Until(deadline)
+	assert.LessOrEqual(t, remaining, 60*time.Second)
+	assert.Greater(t, remaining, 50*time.Second)
+}
+
+// A node that stalls in the middle of its answer must not hold the logs source for good: the
+// eth_getLogs fetch carries its own deadline even though its caller's context has none.
+func TestFetchBlockLogsBoundsItsRequest(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+
+	chSup := test_utils.CreateChainSupervisor()
+	publishLogsUpstream(chSup, "high", 100)
+	conn := mocks.NewConnectorMock()
+	upSup := mocks.NewUpstreamSupervisorMock()
+	upSup.On("GetChainSupervisor", chains.ARBITRUM).Return(chSup)
+	upSup.On("GetUpstream", "high").Return(logsTestUpstream("high", conn)).Maybe()
+
+	var sent context.Context
+	conn.On("SendRequest", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(0).(context.Context) }).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`[]`), protocol.JsonRpc))
+
+	block := protocol.Block{Height: 100, Hash: blockchain.NewHashIdFromString("aa")}
+	fetchBlockLogs(context.Background(), upSup, chains.ARBITRUM, chSup, newLogsTestRegistry(upSup), nil, block, time.Time{})
+
+	requireSourceRequestDeadline(t, sent)
+}
+
+// The same for the eth_getBlockByHash that fills the gaps of the block stream.
+func TestBlockByHashResolverBoundsItsRequest(t *testing.T) {
+	specs_utils.LoadMethodSpecs()
+
+	chSup := test_utils.CreateChainSupervisor()
+	publishLogsUpstream(chSup, "high", 100)
+	conn := mocks.NewConnectorMock()
+	upSup := mocks.NewUpstreamSupervisorMock()
+	upSup.On("GetChainSupervisor", chains.ARBITRUM).Return(chSup)
+	upSup.On("GetUpstream", "high").Return(logsTestUpstream("high", conn)).Maybe()
+
+	var sent context.Context
+	conn.On("SendRequest", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(0).(context.Context) }).
+		Return(protocol.NewSimpleHttpUpstreamResponse("1", []byte(`null`), protocol.JsonRpc))
+
+	resolve := blockByHashResolver(upSup, chains.ARBITRUM, chSup, newLogsTestRegistry(upSup), nil)
+	_, err := resolve(context.Background(), blockchain.NewHashIdFromString("aa"), 100)
+
+	require.Error(t, err, "the only upstream does not know the block")
+	requireSourceRequestDeadline(t, sent)
+}
+
 func TestSetRemovedTrue(t *testing.T) {
 	out := setRemovedTrue([]byte(`{"address":"0xabc","removed":false,"topics":["0x1"]}`))
 	var parsed map[string]any

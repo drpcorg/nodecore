@@ -63,6 +63,12 @@ const (
 	// logsFetchAttempts bounds the per-block walk down the rating list when an
 	// upstream errors on eth_getLogs before the block is skipped.
 	logsFetchAttempts = 3
+	// logsRequestTimeout bounds one request of the logs source (eth_getLogs,
+	// eth_getBlockByHash). The source runs on the engine's context, which is only
+	// ever cancelled, and a connector may have no response timeout of its own, so
+	// without it a node that stalls in the middle of its answer would hold the
+	// source, and every subscriber sharing it, for good.
+	logsRequestTimeout = 60 * time.Second
 	// A block the upstream reports as not ready yet is asked again with a backoff
 	// from logsNotReadyStep up to logsNotReadyMaxStep, until one block time after
 	// its head arrived, clamped to [logsNotReadyWaitMin, logsNotReadyWaitMax].
@@ -259,7 +265,9 @@ func fetchBlockLogs(
 	notReady := false // an upstream asked in this round reported the block as not ready yet
 
 	for attempt := 0; attempt < logsFetchAttempts; {
-		resp, err := selectAndSend(ctx, supervisor, request, strategy)
+		attemptCtx, cancel := context.WithTimeout(ctx, logsRequestTimeout)
+		resp, err := selectAndSend(attemptCtx, supervisor, request, strategy)
+		cancel()
 		if err != nil {
 			if notReady && time.Now().Before(notReadyUntil) {
 				// every upstream at the height was asked and none could serve the
@@ -338,7 +346,9 @@ func blockByHashResolver(
 		}
 		strategy := NewRatingStrategy(chain, "eth_getBlockByHash", append([]Matcher{NewHeightMatcher(int64(height))}, selectorMatchers...), chainSup, registry)
 		for attempt := 0; attempt < logsFetchAttempts; attempt++ {
-			resp, err := selectAndSend(ctx, supervisor, request, strategy)
+			attemptCtx, cancel := context.WithTimeout(ctx, logsRequestTimeout)
+			resp, err := selectAndSend(attemptCtx, supervisor, request, strategy)
+			cancel()
 			if err != nil {
 				return protocol.Block{}, err
 			}

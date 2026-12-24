@@ -204,7 +204,8 @@ it a few hundred kilobytes on the wire can ask for gigabytes, from anyone who ca
 32 MiB is far above anything JSON-RPC produces in practice (a batch of ten thousand calls is on the
 order of a megabyte), so it is a ceiling on abuse rather than a limit real traffic meets. It applies
 to client request bodies only; upstream responses are bounded by the connector's
-[`response-timeout`](05-upstream-config.md#connectors) instead. Setting
+[`response-timeout`](05-upstream-config.md#connectors) instead, when it has one: a connector set to
+`0s`, or left unset in [`mode: provider`](05-upstream-config.md#mode-provider), has none. Setting
 [`server.limits.max-request-size`](02-server-config.md#request-limits) replaces this cap with the
 configured value, which then bounds every request body, compressed or not.
 

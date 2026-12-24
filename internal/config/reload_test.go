@@ -89,6 +89,23 @@ func TestLoadReloadableUnchangedFileYieldsStartupConfig(t *testing.T) {
 	assert.Equal(t, loaded.UpstreamConfig.Upstreams, merged.UpstreamConfig.Upstreams)
 }
 
+// The mode is not reloadable, so a reload defaults the upstreams under the running mode and an
+// unchanged upstream compares equal to the running one - the supervisor would rebuild it otherwise.
+func TestLoadReloadableKeepsRequestTimeoutsOfTheRunningMode(t *testing.T) {
+	startup := readReloadFixture(t, "provider-startup.yaml")
+	running, err := config.LoadReloadable(startup, startup)
+	require.NoError(t, err)
+	reloaded, err := config.LoadReloadable(startup, readReloadFixture(t, "startup.yaml"))
+	require.NoError(t, err)
+
+	for _, upstream := range reloaded.UpstreamConfig.Upstreams {
+		for _, connector := range upstream.Connectors {
+			assert.Equal(t, time.Duration(0), connector.ResponseTimeout(), "upstream %s", upstream.Id)
+		}
+	}
+	assert.Equal(t, running.UpstreamConfig.Upstreams, reloaded.UpstreamConfig.Upstreams)
+}
+
 func TestLoadReloadableRejectsUnknownBudget(t *testing.T) {
 	_, err := config.LoadReloadable(readReloadFixture(t, "startup.yaml"), readReloadFixture(t, "missing-budget.yaml"))
 	assert.ErrorContains(t, err, "non-existent rate limit budget 'unknown-budget'")

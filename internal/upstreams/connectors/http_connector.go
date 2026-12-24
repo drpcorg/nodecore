@@ -127,7 +127,7 @@ func NewHttpConnector(
 	}
 	transport := utils.DefaultHttpTransport()
 	client := &http.Client{
-		Timeout: connectorConfig.HttpResponseTimeout(),
+		Timeout: connectorConfig.ResponseTimeout(),
 	}
 	customCA, err := utils.GetCustomCAPool(connectorConfig.Ca)
 	if err != nil {
