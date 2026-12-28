@@ -40,15 +40,15 @@ One message with five `general-purpose` agents, one per area. They do not see th
 
 **A. Correctness.** Logic errors, races, contexts and goroutines, error handling, nil and bounds, resource leaks, broken callers, compatibility of configs and protocols. Do the tests check what changed, and not only the happy path?
 
-**B. Load.** nodecore sits in the request path of RPC traffic: the code that handles a request, a subscription message or a new block runs at the full request volume. Skip this agent when the change does not touch that path.
+**B. Load.** nodecore serves RPC traffic at production volume, and any part of the process can degrade it or take it down, not only the code that handles a request: everything shares the same memory and CPU. Follow what the changed code does at that volume, in every mode it can run in, including the ones that are off by default, and when something it depends on is slow. Reason from this change, not from a list of known patterns.
 
-- Memory churn: what does the change allocate on every request, message or block (buffers, copies of a body, conversions between string and bytes, maps, closures), and can it reuse or avoid them?
-- GC: does it raise the allocation rate or keep many pointers alive for long (a large cache or map of pointers), so that the GC runs more often or longer?
-- Volume: does it hold at the request volume of production? Look for work that grows with the number of upstreams, subscriptions or keys, a lock taken on every request, a log line or a metric with unbounded labels per request.
-- OOM: can memory grow without a bound? A queue, a channel buffer, a map or a cache without a limit or eviction, a goroutine that never ends, a whole response read into memory without a size limit.
-- p99 tails: which conditions make a few requests slow? A lock held over I/O, a blocking call without a timeout, a retry or a fallback that adds its delay to the request, a cold cache, one slow upstream or client that holds up the others.
+- Does it introduce memory churn?
+- How does it affect the GC?
+- Can memory grow without a bound, and what stops it? Is OOM possible?
+- Will it degrade the service at the request volume of production?
+- Under which conditions does it give long p99 tails?
 
-Every finding names the path from a request to the code and says what grows with what.
+Every finding says what grows with what, and under which condition.
 
 **C. Complexity.**
 
