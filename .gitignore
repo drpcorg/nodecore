@@ -8,3 +8,8 @@ vendor
 .env
 plans
 /dist
+.claude/*
+!.claude/skills/
+!.claude/settings.json
+!.claude/hooks/
+!.claude/rules/

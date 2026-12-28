@@ -33,12 +33,26 @@ provider-keys:
 convert-dshackle: generate-networks
 	@go run ./cmd/dshackle-convert -in "$(IN)" -out "$(OUT)" $(if $(filter 1,$(FORCE)),-force)
 
+# The golangci-lint version of CI (.github/workflows/lint.yml); Renovate
+# updates both places.
+GOLANGCI_LINT_VERSION ?= v2.16.0
+
+# Installs the git hooks of lefthook.yml and the tools they call. gitleaks is
+# not installed: it runs with `go tool` from tools/gitleaks, built here once.
+.PHONY: init
+init:
+	go install github.com/evilmartians/lefthook/v2@v2.3.3
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	.github/scripts/install-arbitre.sh "$$(go env GOPATH)/bin"
+	go tool -modfile=tools/gitleaks/go.mod gitleaks version
+	lefthook install
+
 .PHONY: lint
-lint:
+lint: generate-networks
 	golangci-lint run ./...
 
 .PHONY: test
-test:
+test: generate-networks
 	go test -race -p 8 ./...
 
 E2E_VERSION ?= e2e-version
