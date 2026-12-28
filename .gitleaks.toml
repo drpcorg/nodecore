@@ -1,0 +1,15 @@
+# gitleaks config for the pre-commit hook (lefthook.yml) and CI
+# (.github/workflows/gitleaks.yml): the default rules minus what is known
+# not to be a secret here. For a single false positive use a
+# `gitleaks:allow` comment on its line.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "an upstream key names an upstream, it is not a credential"
+regexTarget = "line"
+regexes = ['''UpstreamKey:''']
+
+[[allowlists]]
+description = "config fixtures of the config tests, with made-up tokens"
+paths = ['''^internal/config/configs/''']

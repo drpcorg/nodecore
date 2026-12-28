@@ -11,9 +11,11 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        ".github/workflows/lint.yml"
+        ".github/workflows/lint.yml",
+        "Makefile"
       ],
       "matchStrings": [
+        "GOLANGCI_LINT_VERSION \\?= (?<currentValue>v\\d+(?:\\.\\d+)*)",
         "uses: golangci/golangci-lint-action@\\S+[\\s\\S]*?version: \"?(?<currentValue>v\\d+(?:\\.\\d+)*)\"?"
       ],
       "depNameTemplate": "golangci/golangci-lint",

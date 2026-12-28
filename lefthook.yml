@@ -1,0 +1,25 @@
+# Git hooks, installed by `make init` together with the tools they call. CI
+# runs the same tools: gitleaks (gitleaks.yml), gofmt and golangci-lint
+# (lint.yml), arbitre (arbitre.yml).
+pre-commit:
+  parallel: true
+  jobs:
+    - name: gitleaks
+      run: go tool -modfile=tools/gitleaks/go.mod gitleaks git --pre-commit --staged --redact --no-banner
+    - name: gofmt
+      glob: "*.go"
+      run: |
+        unformatted=$(gofmt -l {staged_files})
+        if [ -n "$unformatted" ]; then
+          echo "run gofmt -w on:"
+          echo "$unformatted"
+          exit 1
+        fi
+    - name: arbitre
+      glob: ".github/**/*.{yml,yaml}"
+      run: arbitre --strict-exit
+
+pre-push:
+  jobs:
+    - name: lint
+      run: make lint

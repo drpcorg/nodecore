@@ -1,3 +1,10 @@
 /chart/nodecore/** @drpcorg/infra-core
 /.github/** @drpcorg/infra-core
 /Dockerfile @drpcorg/infra-core
+# The instructions for AI agents and the hooks decide how code gets written
+# and checked here, so a change to them gets a review from the dev team.
+/AGENTS.md @drpcorg/dev
+/CLAUDE.md @drpcorg/dev
+/.claude/ @drpcorg/dev
+/lefthook.yml @drpcorg/dev
+/.gitleaks.toml @drpcorg/dev
