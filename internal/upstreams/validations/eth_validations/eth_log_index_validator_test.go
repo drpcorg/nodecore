@@ -123,29 +123,31 @@ func TestEthLogIndexValidatorSearchesPreviousBlockWhenInsufficientTransactions(t
 	connector.AssertExpectations(t)
 }
 
-func TestEthLogIndexValidatorReturnsFatalForNonContinuousIndexes(t *testing.T) {
+// Filecoin: logIndex also counts the built-in actor events that the Eth API does not return.
+func TestEthLogIndexValidatorReturnsValidForGapsInGlobalIndexes(t *testing.T) {
 	connector := newLogIndexConnectorMock([]protocol.ResponseHolder{
 		jsonRpcResult(`"0x64"`),
 		jsonRpcResult(`{"transactions":["0x1","0x2"]}`),
-		jsonRpcResult(`{"logs":[{"logIndex":"0x0"},{"logIndex":"0x1"},{"logIndex":"0x2"}]}`),
 		jsonRpcResult(`{"logs":[{"logIndex":"0x5"},{"logIndex":"0x6"}]}`),
+		jsonRpcResult(`{"logs":[{"logIndex":"0x9"},{"logIndex":"0xa"}]}`),
 	})
 	validator := newLogIndexValidator(connector)
 
-	assert.Equal(t, validations.FatalSettingError, validator.Validate(context.Background()))
+	assert.Equal(t, validations.Valid, validator.Validate(context.Background()))
 	connector.AssertExpectations(t)
 }
 
-func TestEthLogIndexValidatorReturnsFatalForIncorrectFirstLogIndex(t *testing.T) {
+func TestEthLogIndexValidatorSkipsNullReceipt(t *testing.T) {
 	connector := newLogIndexConnectorMock([]protocol.ResponseHolder{
 		jsonRpcResult(`"0x64"`),
-		jsonRpcResult(`{"transactions":["0x1","0x2"]}`),
-		jsonRpcResult(`{"logs":[{"logIndex":"0x5"},{"logIndex":"0x6"},{"logIndex":"0x7"}]}`),
-		jsonRpcResult(`{"logs":[{"logIndex":"0x8"},{"logIndex":"0x9"}]}`),
+		jsonRpcResult(`{"transactions":["0x1","0x2","0x3"]}`),
+		jsonRpcResult(`null`),
+		jsonRpcResult(`{"logs":[{"logIndex":"0x1"},{"logIndex":"0x2"}]}`),
+		jsonRpcResult(`{"logs":[{"logIndex":"0x3"}]}`),
 	})
 	validator := newLogIndexValidator(connector)
 
-	assert.Equal(t, validations.FatalSettingError, validator.Validate(context.Background()))
+	assert.Equal(t, validations.Valid, validator.Validate(context.Background()))
 	connector.AssertExpectations(t)
 }
 

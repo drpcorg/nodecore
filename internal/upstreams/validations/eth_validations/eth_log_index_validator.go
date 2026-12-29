@@ -136,10 +136,6 @@ func (v *EthLogIndexValidator) validateBlock(ctx context.Context, blockHex strin
 }
 
 func (v *EthLogIndexValidator) validateLogIndices(first, second logIndexTxData) validations.ValidationSettingResult {
-	firstFirst, ok := parseLogIndexValue(first.receipt.Logs[0].LogIndex)
-	if !ok {
-		return validations.ValidationSettingResult(v.lastResult.Load())
-	}
 	firstLast, ok := parseLogIndexValue(first.receipt.Logs[len(first.receipt.Logs)-1].LogIndex)
 	if !ok {
 		return validations.ValidationSettingResult(v.lastResult.Load())
@@ -149,13 +145,10 @@ func (v *EthLogIndexValidator) validateLogIndices(first, second logIndexTxData) 
 		return validations.ValidationSettingResult(v.lastResult.Load())
 	}
 
-	if firstFirst != 0 {
-		log.Error().Msgf("upstream '%s' has incorrect logIndex start in transaction '%s': first log index is %d instead of 0", v.upstreamId, first.hash, firstFirst)
-		return validations.FatalSettingError
-	}
-	expectedSecondStart := firstLast + 1
-	if secondFirst == 0 || secondFirst != expectedSecondStart {
-		log.Error().Msgf("upstream '%s' has non-global logIndex: tx '%s' last index %d, tx '%s' first index %d, expected %d", v.upstreamId, first.hash, firstLast, second.hash, secondFirst, expectedSecondStart)
+	// Only a reset is an error. A gap is not: Filecoin numbers the built-in actor events its
+	// Eth API hides, and a receipt that is still null at the head drops out of the comparison.
+	if secondFirst <= firstLast {
+		log.Error().Msgf("upstream '%s' has non-global logIndex: tx '%s' last index %d, tx '%s' first index %d", v.upstreamId, first.hash, firstLast, second.hash, secondFirst)
 		return validations.FatalSettingError
 	}
 	return validations.Valid
