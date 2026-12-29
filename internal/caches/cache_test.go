@@ -99,7 +99,7 @@ func TestInMemoryCacheStoreThenReceiveWithoutTtl(t *testing.T) {
 }
 
 func TestInMemoryCacheStoreThenReceiveWithTtl(t *testing.T) {
-	inMemory, err := caches.NewInMemoryConnector("id", &config.MemoryCacheConnectorConfig{MaxItems: 1000, ExpiredRemoveInterval: 10 * time.Millisecond})
+	inMemory, err := caches.NewInMemoryConnector("id", &config.MemoryCacheConnectorConfig{MaxItems: 1000, ExpiredRemoveInterval: time.Hour})
 	assert.NoError(t, err)
 
 	err = inMemory.Initialize()

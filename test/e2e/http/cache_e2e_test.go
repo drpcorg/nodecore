@@ -53,7 +53,7 @@ func TestHTTPCacheMemoryTTLExpiryBlackbox(t *testing.T) {
 	}]`)
 	defer upstream.Terminate(ctx)
 
-	nodecore := harness.StartNodecore(t, ctx, networkName, memoryCacheNodecoreConfig(upstream, "eth_getBalance", "300ms", "100ms"))
+	nodecore := harness.StartNodecore(t, ctx, networkName, memoryCacheNodecoreConfig(upstream, "eth_getBalance", "300ms", "1h"))
 	defer nodecore.Terminate(ctx)
 
 	harness.ClearHardhatRequests(t, ctx, upstream)

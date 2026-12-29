@@ -25,6 +25,10 @@ type cacheItem struct {
 	expireAt *time.Time
 }
 
+func (item cacheItem) expired() bool {
+	return item.expireAt != nil && !time.Now().Before(*item.expireAt)
+}
+
 type InMemoryConnector struct {
 	id                    string
 	cache                 *lru.Cache[string, cacheItem]
@@ -69,7 +73,7 @@ func (i *InMemoryConnector) Store(_ context.Context, key string, object string, 
 
 func (i *InMemoryConnector) Receive(_ context.Context, key string) ([]byte, error) {
 	item, ok := i.cache.Get(key)
-	if !ok {
+	if !ok || item.expired() {
 		return nil, ErrCacheNotFound
 	}
 	return []byte(item.object), nil
@@ -80,10 +84,8 @@ func (i *InMemoryConnector) removeExpired() {
 		<-time.After(i.expiredRemoveInterval)
 
 		for _, key := range i.cache.Keys() {
-			if item, ok := i.cache.Peek(key); ok {
-				if item.expireAt != nil && time.Now().After(*item.expireAt) {
-					i.cache.Remove(key)
-				}
+			if item, ok := i.cache.Peek(key); ok && item.expired() {
+				i.cache.Remove(key)
 			}
 		}
 	}
