@@ -247,6 +247,10 @@ func sendUnaryRequest(
 		go upstream.BanMethod(request.Method(), true)
 		response = protocol.NewPartialFailure(request, protocol.ServerErrorWithCause(fmt.Errorf("upstream %s truncates transaction logs", upstream.GetId())))
 	}
+	watchStreamedLogs(specName, request.Method(), response, func() {
+		zerolog.Ctx(ctx).Warn().Str("upstream", upstream.GetId()).Str("method", request.Method()).Msg("upstream truncates transaction logs, stream aborted")
+		go upstream.BanMethod(request.Method(), true)
+	})
 	return &protocol.ResponseHolderWrapper{
 		RequestId:             request.Id(),
 		UpstreamId:            upstream.GetId(),

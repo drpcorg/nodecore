@@ -212,6 +212,14 @@ func NewHttpUpstreamResponseStream(id string, reader io.Reader, requestType Requ
 	}
 }
 
+// WrapStream replaces the stream with wrap(stream), for a reader that watches
+// the bytes as they pass. It does nothing on a buffered response.
+func (h *GenericUpstreamResponse) WrapStream(wrap func(io.Reader) io.Reader) {
+	if h.stream != nil {
+		h.stream = wrap(h.stream)
+	}
+}
+
 // WithStreamHint attaches the first-chunk analysis produced by
 // AnalyzeFirstChunk so the gRPC result-unwrap consumer can emit the result
 // without re-scanning the chunk. A nil hint leaves the response without one.
